@@ -42,11 +42,29 @@
     settingsTailscaleSignOut: $('settingsTailscaleSignOut'),
     aboutVersion: $('aboutVersion'),
     aboutMeta: $('aboutMeta'),
-    checkUpdateButton: $('checkUpdateButton'),
-    updateProgress: $('updateProgress'),
-    updateProgressFill: $('updateProgressFill'),
+    updateBar: $('updateBar'),
+    updateBarTitle: $('updateBarTitle'),
+    updateBarNote: $('updateBarNote'),
+    updateBarAction: $('updateBarAction'),
+    updateBarDismiss: $('updateBarDismiss'),
+    updateBackdrop: $('updateBackdrop'),
+    updateSheet: $('updateSheet'),
+    updateSheetClose: $('updateSheetClose'),
+    updateVersion: $('updateVersion'),
+    updateMeta: $('updateMeta'),
+    updateNotes: $('updateNotes'),
+    updateSheetProgress: $('updateSheetProgress'),
+    updateSheetProgressFill: $('updateSheetProgressFill'),
+    updateProgressLabel: $('updateProgressLabel'),
+    updateLater: $('updateLater'),
+    updateInstall: $('updateInstall'),
+    updateInstallLabel: $('updateInstallLabel'),
+    checkUpdatesButton: $('checkUpdates'),
+    autoUpdateToggle: $('autoUpdateToggle'),
     updateStatus: $('updateStatus')
   };
+
+  const Updates = window.MyMusicUpdates || null;
 
   let connection = readConnection();
   let serverInfo = null;
@@ -56,7 +74,13 @@
   let pairingAllowBack = false;
   let pairCooldownTimer = 0;
   let pairCooldownLeft = 0;
-  let pendingUpdate = null;
+  let updateRelease = null;
+  let updateChecked = false;
+  let updateError = null;
+  let checkingUpdate = false;
+  let updateSheetOpen = false;
+  let updateCloseTimer = 0;
+  let installingUpdate = false;
   let readyResolved = false;
   let readyResolve;
   let appInitialized = false;
@@ -1144,144 +1168,242 @@
     return remoteOk;
   }
 
-  // ------------------------------------------------------------ about / updates
+  // ------------------------------------------------------------ app updates
 
-  function setUpdateProgress(visible, percent = 0, indeterminate = false) {
-    if (!ui.updateProgress || !ui.updateProgressFill) return;
-    ui.updateProgress.hidden = !visible;
-    ui.updateProgress.classList.toggle('indeterminate', Boolean(visible && indeterminate));
+  function showAppToast(message, duration = 2600) {
+    try {
+      if (typeof window.showToast === 'function') {
+        window.showToast(message, duration);
+        return;
+      }
+    } catch {}
+    if (ui.updateStatus) ui.updateStatus.textContent = message;
+  }
+
+  function isNewerVersion(version) {
+    if (Updates) return Updates.isNewer(version);
+    return Core.compareVersions(version, APP_VERSION) > 0;
+  }
+
+  function setUpdateProgress(percent, visible) {
+    if (!ui.updateSheetProgress || !ui.updateSheetProgressFill || !ui.updateProgressLabel) return;
+    ui.updateSheetProgress.hidden = !visible;
+    ui.updateProgressLabel.hidden = !visible;
+    ui.updateProgressLabel.classList.remove('is-note');
     if (!visible) {
-      ui.updateProgressFill.style.width = '0%';
-      ui.updateProgress.removeAttribute('aria-valuenow');
-      return;
-    }
-    if (indeterminate) {
-      ui.updateProgressFill.style.width = '';
-      ui.updateProgress.removeAttribute('aria-valuenow');
+      ui.updateSheetProgressFill.style.width = '0%';
+      ui.updateSheetProgress.removeAttribute('aria-valuenow');
       return;
     }
     const value = Math.max(0, Math.min(100, Number(percent) || 0));
-    ui.updateProgressFill.style.width = `${value}%`;
-    ui.updateProgress.setAttribute('aria-valuenow', String(Math.round(value)));
+    ui.updateSheetProgressFill.style.width = `${value}%`;
+    ui.updateSheetProgress.setAttribute('aria-valuenow', String(Math.round(value)));
+    ui.updateProgressLabel.textContent =
+      value >= 100 ? 'Opening the installer\u2026' : `Downloading\u2026 ${Math.round(value)}%`;
   }
 
-  function setUpdateDownloadStatus(percent) {
-    const value = Math.max(0, Math.min(100, Number(percent) || 0));
-    ui.updateStatus.textContent = value >= 100
-      ? 'Downloaded. Opening the installer\u2026'
-      : `Downloading update\u2026 ${Math.round(value)}%`;
+  /** Leave a readable explanation in the sheet when Android refuses the APK. */
+  function showUpdateNote(text) {
+    if (!ui.updateSheetProgress || !ui.updateProgressLabel) return;
+    ui.updateSheetProgress.hidden = true;
+    ui.updateProgressLabel.hidden = false;
+    ui.updateProgressLabel.textContent = text;
+    ui.updateProgressLabel.classList.add('is-note');
   }
 
-  // Android builds download the APK inside the app and open the system
-  // installer (MusicUpdater plugin). Opening a browser is only used by the web
-  // preview or when a release has no APK attached.
-  async function installUpdate(release) {
-    if (!release) return;
-    if (!release.apkUrl) {
-      if (release.pageUrl) window.open(release.pageUrl, '_blank', 'noopener');
-      return;
+  function renderUpdateStatus() {
+    if (ui.autoUpdateToggle) {
+      ui.autoUpdateToggle.checked = Updates ? Updates.isAutoCheckEnabled() : true;
     }
-    const cap = window.Capacitor;
-    const updater = cap && cap.Plugins && cap.Plugins.MusicUpdater;
-    if (!updater || typeof updater.installUpdate !== 'function') {
-      setUpdateProgress(false);
-      const anchor = document.createElement('a');
-      anchor.href = release.apkUrl;
-      anchor.download = release.apkName || '';
-      anchor.rel = 'noopener noreferrer';
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      ui.updateStatus.textContent = 'Download opened in your browser.';
-      return;
+    if (ui.checkUpdatesButton) {
+      ui.checkUpdatesButton.textContent = 'Check';
+      ui.checkUpdatesButton.disabled = checkingUpdate;
     }
+    if (!ui.updateStatus) return;
+    const base = `Version ${APP_VERSION}`;
 
-    ui.checkUpdateButton.disabled = true;
-    ui.checkUpdateButton.textContent = 'Downloading\u2026';
-    ui.updateStatus.textContent = 'Downloading update\u2026';
-    setUpdateProgress(true, 0, true);
-    let listener = null;
+    if (checkingUpdate) {
+      ui.updateStatus.textContent = 'Checking for updates\u2026';
+      return;
+    }
+    if (updateRelease && isNewerVersion(updateRelease.version)) {
+      ui.updateStatus.textContent = `${base} \u00b7 ${updateRelease.version} available`;
+      if (ui.checkUpdatesButton) ui.checkUpdatesButton.textContent = 'Update';
+      return;
+    }
+    if (updateError) {
+      ui.updateStatus.textContent = `${base} \u00b7 ${updateError}`;
+      return;
+    }
+    ui.updateStatus.textContent = updateChecked ? `${base} \u00b7 up to date` : base;
+  }
+
+  function renderUpdateBar() {
+    if (!ui.updateBar) return;
+    const show =
+      Boolean(updateRelease) &&
+      isNewerVersion(updateRelease.version) &&
+      !(Updates && Updates.isDismissed(updateRelease.version));
+    ui.updateBar.hidden = !show;
+    if (!show) return;
+    if (ui.updateBarTitle) ui.updateBarTitle.textContent = 'Update available';
+    if (ui.updateBarNote) {
+      ui.updateBarNote.textContent = updateRelease.apkUrl
+        ? `MyMusic ${updateRelease.version} \u00b7 tap to install`
+        : `MyMusic ${updateRelease.version} \u00b7 tap for details`;
+    }
+  }
+
+  function renderUpdateSheet() {
+    if (!updateRelease) return;
+    if (ui.updateVersion) ui.updateVersion.textContent = `MyMusic ${updateRelease.version}`;
+    const bits = [];
+    if (updateRelease.publishedAt) {
+      const date = new Date(updateRelease.publishedAt);
+      if (!Number.isNaN(date.getTime())) {
+        bits.push(
+          date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+        );
+      }
+    }
+    bits.push(`you have ${APP_VERSION}`);
+    if (ui.updateMeta) ui.updateMeta.textContent = bits.join(' \u00b7 ');
+    if (ui.updateNotes) {
+      ui.updateNotes.textContent = Updates ? Updates.notesText(updateRelease.notes) : String(updateRelease.notes || '');
+    }
+    if (ui.updateInstallLabel) ui.updateInstallLabel.textContent = 'Install update';
+    if (ui.updateInstall) ui.updateInstall.disabled = false;
+    setUpdateProgress(0, false);
+  }
+
+  function openUpdateSheet() {
+    if (!updateRelease || !ui.updateSheet || updateSheetOpen) return;
+    updateSheetOpen = true;
+    clearTimeout(updateCloseTimer);
+    renderUpdateSheet();
+    ui.updateSheet.hidden = false;
+    if (ui.updateBackdrop) ui.updateBackdrop.hidden = false;
+    requestAnimationFrame(() => {
+      if (ui.updateSheet) ui.updateSheet.classList.add('is-open');
+      if (ui.updateBackdrop) ui.updateBackdrop.classList.add('is-open');
+    });
+  }
+
+  function closeUpdateSheet() {
+    if (!updateSheetOpen || !ui.updateSheet) return;
+    updateSheetOpen = false;
+    ui.updateSheet.classList.remove('is-open');
+    if (ui.updateBackdrop) ui.updateBackdrop.classList.remove('is-open');
+    if (!installingUpdate) setUpdateProgress(0, false);
+    const finish = () => {
+      if (updateSheetOpen || !ui.updateSheet) return;
+      ui.updateSheet.hidden = true;
+      if (ui.updateBackdrop) ui.updateBackdrop.hidden = true;
+    };
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+    else updateCloseTimer = setTimeout(finish, 300);
+  }
+
+  function dismissUpdate() {
+    if (!updateRelease) return;
+    if (Updates) Updates.dismissRelease(updateRelease.version);
+    if (ui.updateBar) ui.updateBar.hidden = true;
+  }
+
+  async function checkUpdates({ auto = false } = {}) {
+    if (!Updates) {
+      updateChecked = true;
+      updateError = 'update checks are unavailable';
+      renderUpdateStatus();
+      if (!auto) showAppToast('Update checks are unavailable.', 2600);
+      return;
+    }
+    if (checkingUpdate) return;
+    if (auto && !Updates.isAutoCheckEnabled()) return;
+
+    checkingUpdate = true;
+    renderUpdateStatus();
     try {
-      if (typeof updater.addListener === 'function') {
-        listener = await updater.addListener('updateProgress', (event) => {
-          const percent = Math.max(0, Math.min(100, Number(event && event.percent) || 0));
-          setUpdateProgress(true, percent, false);
-          setUpdateDownloadStatus(percent);
-        });
-      }
-      const result = await updater.installUpdate({ url: release.apkUrl, name: release.apkName || '' });
-      if (result && result.needsPermission) {
-        setUpdateProgress(false);
-        ui.updateStatus.textContent = 'Allow installs from MyMusic in the settings screen, then tap Download update again.';
-        ui.checkUpdateButton.textContent = 'Download update';
-        return;
-      }
-      if (result && result.blocked) {
-        setUpdateProgress(false);
-        ui.updateStatus.textContent = result.error || 'Android blocked this update.';
-        ui.checkUpdateButton.textContent = 'Download update';
-        return;
-      }
-      if (result && result.started === false) {
-        setUpdateProgress(false);
-        ui.updateStatus.textContent = result.error || 'The installer did not start.';
-        ui.checkUpdateButton.textContent = 'Try again';
-        return;
-      }
-      setUpdateProgress(true, 100, false);
-      ui.updateStatus.textContent = 'Downloaded. Confirm the install prompt.';
-      ui.checkUpdateButton.textContent = 'Download update';
+      const result = await Updates.checkForUpdates({ force: !auto });
+      updateChecked = true;
+      updateRelease = result.release;
+      updateError = result.ok ? null : result.error;
     } catch {
-      // Stay in the app: a failed download should not launch a browser.
-      setUpdateProgress(false);
-      ui.updateStatus.textContent = 'Update download failed. Check your connection and try again.';
-      ui.checkUpdateButton.textContent = 'Retry download';
+      updateChecked = true;
+      updateError = 'could not check';
     } finally {
-      try { if (listener && typeof listener.remove === 'function') await listener.remove(); } catch {}
-      ui.checkUpdateButton.disabled = false;
+      checkingUpdate = false;
+    }
+
+    renderUpdateBar();
+    renderUpdateStatus();
+
+    if (auto) return;
+    if (updateRelease && isNewerVersion(updateRelease.version)) {
+      openUpdateSheet();
+      return;
+    }
+    showAppToast(updateError || 'MyMusic is up to date.', updateError ? 3200 : 2000);
+  }
+
+  async function installUpdate() {
+    if (installingUpdate || !updateRelease) return;
+    if (!Updates) {
+      showUpdateNote('In-app updates are not available in this build.');
+      return;
+    }
+    installingUpdate = true;
+    if (ui.updateInstall) ui.updateInstall.disabled = true;
+    setUpdateProgress(0, true);
+
+    try {
+      const result = await Updates.installRelease(updateRelease, {
+        onProgress: (percent) => setUpdateProgress(percent, true)
+      });
+
+      if (
+        result.mode === 'permission' ||
+        result.mode === 'blocked' ||
+        result.mode === 'unavailable' ||
+        result.mode === 'none'
+      ) {
+        setUpdateProgress(0, false);
+        showUpdateNote(result.error);
+        showAppToast(result.error, 8000);
+        return;
+      }
+
+      if (result.mode === 'native' && result.started) {
+        setUpdateProgress(100, true);
+        showAppToast('Downloaded. Confirm the install prompt.', 4200);
+        return;
+      }
+
+      const message = result.error || 'Could not start the update.';
+      setUpdateProgress(0, false);
+      showUpdateNote(message);
+      showAppToast(message, 5200);
+    } finally {
+      installingUpdate = false;
+      if (ui.updateInstall) ui.updateInstall.disabled = false;
     }
   }
 
-  async function checkForUpdates() {
-    if (!ui.checkUpdateButton || !ui.updateStatus) return;
-    if (pendingUpdate) {
-      await installUpdate(pendingUpdate);
-      return;
+  function initUpdates() {
+    renderUpdateStatus();
+    if (!Updates) return;
+
+    // Show the last known result immediately (usually cached from the previous
+    // launch), then confirm with the network a moment later.
+    const cached = Updates.cachedRelease();
+    if (cached && isNewerVersion(cached.version)) {
+      updateRelease = cached;
+      updateChecked = true;
+      renderUpdateBar();
+      renderUpdateStatus();
     }
-    ui.checkUpdateButton.disabled = true;
-    ui.checkUpdateButton.textContent = 'Checking\u2026';
-    ui.updateStatus.textContent = 'Checking for updates\u2026';
-    setUpdateProgress(false);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const response = await fetch(config.UPDATE_API || '', { headers: { Accept: 'application/vnd.github+json' }, signal: controller.signal, cache: 'no-store' });
-      if (!response.ok) throw new Error('Update check failed');
-      const release = await response.json();
-      const latest = String(release.tag_name || release.name || '').replace(/^v/i, '');
-      if (!latest) throw new Error('No version');
-      if (Core.compareVersions(latest, APP_VERSION) <= 0) {
-        ui.updateStatus.textContent = `You're up to date (v${APP_VERSION}).`;
-        ui.checkUpdateButton.textContent = 'Check for updates';
-        return;
-      }
-      const apk = Array.isArray(release.assets) ? release.assets.find((asset) => /\.apk$/i.test(asset.name || '') && asset.browser_download_url) : null;
-      const pageUrl = release.html_url || '';
-      if (!apk && !pageUrl) throw new Error('No download');
-      pendingUpdate = {
-        version: latest,
-        apkUrl: apk ? apk.browser_download_url : '',
-        apkName: apk && apk.name ? apk.name : `MyMusic-${latest}.apk`,
-        pageUrl
-      };
-      ui.updateStatus.textContent = `v${latest} is available.`;
-      ui.checkUpdateButton.textContent = apk ? 'Download update' : 'View release';
-    } catch {
-      ui.updateStatus.textContent = "Couldn't check for updates. Check your connection and try again.";
-      ui.checkUpdateButton.textContent = 'Try again';
-    } finally {
-      clearTimeout(timer);
-      ui.checkUpdateButton.disabled = false;
+    if (Updates.isAutoCheckEnabled()) {
+      setTimeout(() => { void checkUpdates({ auto: true }); }, 1400);
     }
   }
 
@@ -1435,13 +1557,35 @@
       await signOutTailscale();
     });
 
-    if (ui.checkUpdateButton) ui.checkUpdateButton.addEventListener('click', checkForUpdates);
+    if (ui.updateBarAction) ui.updateBarAction.addEventListener('click', openUpdateSheet);
+    if (ui.updateBarDismiss) ui.updateBarDismiss.addEventListener('click', dismissUpdate);
+    if (ui.updateSheetClose) ui.updateSheetClose.addEventListener('click', closeUpdateSheet);
+    if (ui.updateLater) ui.updateLater.addEventListener('click', closeUpdateSheet);
+    if (ui.updateBackdrop) ui.updateBackdrop.addEventListener('click', closeUpdateSheet);
+    if (ui.updateInstall) ui.updateInstall.addEventListener('click', () => { void installUpdate(); });
+    if (ui.checkUpdatesButton) ui.checkUpdatesButton.addEventListener('click', () => {
+      if (updateRelease && isNewerVersion(updateRelease.version)) {
+        openUpdateSheet();
+        return;
+      }
+      void checkUpdates();
+    });
+    if (ui.autoUpdateToggle) ui.autoUpdateToggle.addEventListener('change', () => {
+      const enabled = Boolean(ui.autoUpdateToggle.checked);
+      if (Updates) Updates.setAutoCheckEnabled(enabled);
+      showAppToast(enabled ? 'Update checks on.' : 'Update checks off.', 2000);
+      if (enabled) void checkUpdates({ auto: true });
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && updateSheetOpen) closeUpdateSheet();
+    });
   }
 
   async function init() {
     if (ui.aboutVersion) ui.aboutVersion.textContent = `v${APP_VERSION}`;
     updateSettingsUI();
     bindUi();
+    initUpdates();
     void configureNativeShell();
 
     // Optional `?pairing=<encoded hometunes URI>`, `?server=&code=` links, or
@@ -1514,7 +1658,7 @@
     explainStreamError,
     isBuiltInTailscaleEnabled: () => Boolean(tailscalePlugin()) && tailscaleEnabled,
     getTailscaleStatus: () => ({ supported: Boolean(tailscalePlugin()), enabled: tailscaleEnabled, status: { ...tailscaleStatus, ips: [...tailscaleStatus.ips] } }),
-    checkForUpdates
+    checkForUpdates: checkUpdates
   };
 
   // The desktop controller calls `window.player.*`; this is the mobile server

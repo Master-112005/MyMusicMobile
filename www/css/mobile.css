@@ -739,3 +739,62 @@ html[data-theme="light"] .pairing-error {
     transition: none;
   }
 }
+
+/* ---------------------------------------------------------------- app updates */
+
+.update-bar {
+  gap: 10px;
+  padding: 9px 8px 9px 11px;
+  border-radius: 17px;
+}
+
+.update-bar-icon {
+  width: 36px;
+  height: 36px;
+}
+
+.update-bar-copy strong {
+  font-size: 13px;
+}
+
+.update-bar-copy small {
+  font-size: 11px;
+}
+
+.update-bar-action {
+  min-height: 34px;
+  padding: 0 15px;
+  font-size: 12px;
+}
+
+.sheet-header h2 {
+  font-size: 20px;
+}
+
+.update-head-copy strong {
+  font-size: 15px;
+}
+
+.update-head-copy small {
+  font-size: 12px;
+}
+
+.update-notes {
+  font-size: 13px;
+}
+
+.update-progress-label {
+  font-size: 12px;
+}
+
+.update-progress-label.is-note {
+  font-size: 13px;
+}
+
+.primary-action {
+  font-size: 13px;
+}
+
+.ghost-action {
+  font-size: 12px;
+}

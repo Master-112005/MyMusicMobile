@@ -3224,6 +3224,11 @@ miniModeSyncPending = false;
 // closing it: dialogs first, then the player, then sub-pages, then Home.
 // Returning false lets the native shell minimise the app.
 window.handleMyMusicBack = () => {
+  const updateSheet = document.getElementById('updateSheet');
+  if (updateSheet && !updateSheet.hidden) {
+    document.getElementById('updateSheetClose')?.click();
+    return true;
+  }
   const openDialog = document.querySelector('dialog[open]');
   if (openDialog) {
     if (openDialog.id === 'confirmationDialog') openDialog.close('cancel');

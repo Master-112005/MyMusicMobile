@@ -217,6 +217,8 @@ npm test
   and `100.64.0.0/10` validation).
 - `tests/app-logic.test.mjs` — recommendation cold start, tracking, finish,
   persistence, pruning, invalidation and empty-library behaviour.
+- `tests/updates.test.mjs` — update version checks, GitHub API + `update.json`
+  fallback, cache/dismissal, and native-only install handling.
 
 Both suites are pure Node (no browser). The UI itself is exercised with a
 headless-Chrome smoke test against a mock HomeTunes server during development.
