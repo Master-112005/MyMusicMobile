@@ -1,0 +1,1016 @@
+// HomeTunes connection, pairing, library sync, cover/stream loading and the
+// small `window.player` bridge that lets the desktop MyMusic controller run
+// unchanged on a phone.
+(function () {
+  'use strict';
+
+  const Core = window.HomeTunesCore;
+  const config = window.MYMUSIC_CONFIG || {};
+  const APP_VERSION = config.APP_VERSION || '1.0.0';
+  const STORE_KEY = 'mymusic.connection.v1';
+  const DEVICE_KEY = 'mymusic.deviceName';
+  const $ = (id) => document.getElementById(id);
+
+  const ui = {
+    pairingScreen: $('pairingScreen'),
+    pairingForm: $('pairingForm'),
+    pairingKicker: $('pairingKicker'),
+    pairingTitle: $('pairingTitle'),
+    pairingMessage: $('pairingMessage'),
+    pairingServer: $('pairingServer'),
+    pairingCode: $('pairingCode'),
+    pairingDevice: $('pairingDevice'),
+    pairingUri: $('pairingUri'),
+    pairingError: $('pairingError'),
+    pairingSubmit: $('pairingSubmit'),
+    pairingRetry: $('pairingRetry'),
+    pairingLater: $('pairingLater'),
+    settingsServerStatus: $('settingsServerStatus'),
+    settingsLibraryStatus: $('settingsLibraryStatus'),
+    settingsPairingStatus: $('settingsPairingStatus'),
+    settingsFolderButton: $('settingsFolderButton'),
+    settingsPairButton: $('settingsPairButton'),
+    settingsRescanButton: $('settingsRescanButton'),
+    aboutVersion: $('aboutVersion'),
+    aboutMeta: $('aboutMeta'),
+    checkUpdateButton: $('checkUpdateButton'),
+    updateProgress: $('updateProgress'),
+    updateProgressFill: $('updateProgressFill'),
+    updateStatus: $('updateStatus')
+  };
+
+  let connection = readConnection();
+  let serverInfo = null;
+  let connected = false;
+  let libraryVersion = 0;
+  let libraryTotal = 0;
+  let pairingAllowBack = false;
+  let pairCooldownTimer = 0;
+  let pairCooldownLeft = 0;
+  let pendingUpdateUrl = '';
+  let readyResolved = false;
+  let readyResolve;
+  const ready = new Promise((resolve) => { readyResolve = resolve; });
+  function resolveReady(value) {
+    if (readyResolved) return;
+    readyResolved = true;
+    readyResolve(value);
+  }
+
+  const songIndex = new Map();
+  const coverUrls = new Map();
+  const coverInflight = new Map();
+  const streamUrls = new Map();
+  const streamInflight = new Map();
+
+  // ------------------------------------------------------------ storage
+
+  function readConnection() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (!saved || typeof saved !== 'object') return null;
+      if (typeof saved.serverUrl !== 'string' || typeof saved.key !== 'string') return null;
+      if (!/^[a-f0-9]{64}$/i.test(saved.key) && saved.key.length < 16) return null;
+      return {
+        serverUrl: Core.normalizeServerUrl(saved.serverUrl),
+        key: saved.key,
+        deviceName: typeof saved.deviceName === 'string' ? saved.deviceName : 'MyMusic Mobile',
+        pairedAt: Number(saved.pairedAt) || Date.now()
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function saveConnection(next) {
+    connection = next;
+    try {
+      if (next) localStorage.setItem(STORE_KEY, JSON.stringify(next));
+      else localStorage.removeItem(STORE_KEY);
+    } catch {}
+  }
+
+  function readDeviceName() {
+    try {
+      const saved = localStorage.getItem(DEVICE_KEY);
+      if (saved) return saved;
+    } catch {}
+    return Core.defaultDeviceName(navigator.userAgent || '');
+  }
+
+  function saveDeviceName(name) {
+    try { localStorage.setItem(DEVICE_KEY, name); } catch {}
+  }
+
+  function emit(name, detail) {
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  }
+
+  // ------------------------------------------------------------ transport
+
+  function authHeaders(key = connection && connection.key) {
+    return key ? { Authorization: `Bearer ${key}` } : {};
+  }
+
+  function nativeHttp() {
+    const cap = window.Capacitor;
+    if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+    const plugin = cap.Plugins && cap.Plugins.CapacitorHttp;
+    return plugin && typeof plugin.request === 'function' ? plugin : null;
+  }
+
+  function headerValue(headers, name) {
+    if (!headers || typeof headers !== 'object') return null;
+    const wanted = name.toLowerCase();
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === wanted) return headers[key];
+    }
+    return null;
+  }
+
+  function nativeFailure(error) {
+    if (error instanceof Core.HomeTunesError) return error;
+    const message = String((error && error.message) || error || '');
+    if (/timeout|timed out/i.test(message)) {
+      return new Core.HomeTunesError('timeout', 'HomeTunes took too long to answer. Check that the PC is awake and the server is running.', 0);
+    }
+    return new Core.HomeTunesError('network', 'Could not reach HomeTunes. Check that the PC is awake and on the same Wi-Fi or Tailscale network.', 0);
+  }
+
+  function base64ToBlob(base64, type) {
+    const clean = String(base64 || '').replace(/\s+/g, '');
+    const binary = atob(clean);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    return new Blob([bytes], { type: type || 'application/octet-stream' });
+  }
+
+  async function nativeRequest(url, { method = 'GET', headers = {}, body, responseType = 'json', timeout = 12000 } = {}) {
+    const plugin = nativeHttp();
+    if (!plugin) throw new Core.HomeTunesError('network', 'Native HTTP is not available.', 0);
+    const options = { url, method, headers, responseType };
+    if (body !== undefined) options.data = body;
+    if (timeout > 0) {
+      options.connectTimeout = timeout;
+      options.readTimeout = timeout;
+    }
+    try {
+      return await plugin.request(options);
+    } catch (error) {
+      throw nativeFailure(error);
+    }
+  }
+
+  function errorText(data) {
+    if (typeof data === 'string') return data;
+    if (data && typeof data === 'object') {
+      try { return JSON.stringify(data); } catch {}
+    }
+    return '';
+  }
+
+  async function request(serverUrl, path, options = {}) {
+    const {
+      method = 'GET',
+      body,
+      auth = true,
+      key = auth ? connection && connection.key : '',
+      timeout = 12000,
+      headers: extraHeaders = {}
+    } = options;
+    const base = serverUrl || (connection && connection.serverUrl);
+    if (!base) throw new Core.HomeTunesError('no_server', 'Connect to HomeTunes first.');
+    if (auth && !key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    const headers = { Accept: 'application/json', ...extraHeaders };
+    if (auth && key) headers.Authorization = `Bearer ${key}`;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+
+    // Inside the Android shell the browser fetch is replaced by CapacitorHttp,
+    // which has no CORS or mixed-content restrictions. Calling the plugin
+    // directly also gives us real connect/read timeouts and parsed JSON.
+    if (nativeHttp()) {
+      const response = await nativeRequest(`${base}/api/v1${path}`, {
+        method,
+        headers,
+        body,
+        responseType: 'json',
+        timeout
+      });
+      const status = Number(response && response.status) || 0;
+      const text = errorText(response && response.data);
+      if (status < 200 || status >= 300) {
+        throw Core.parseErrorBody(status, text, headerValue(response && response.headers, 'retry-after'));
+      }
+      if (status === 204 || !text) return null;
+      if (response.data && typeof response.data === 'object') return response.data;
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Core.HomeTunesError('bad_response', 'That address answered, but not like HomeTunes.', status);
+      }
+    }
+
+    const controller = new AbortController();
+    const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : 0;
+    let response;
+    try {
+      response = await fetch(`${base}/api/v1${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+    } catch (error) {
+      clearTimeout(timer);
+      if (error && error.name === 'AbortError') {
+        throw new Core.HomeTunesError('timeout', 'HomeTunes took too long to answer. Check that the PC is awake and the server is running.', 0);
+      }
+      throw new Core.HomeTunesError('network', 'Could not reach HomeTunes. Check that the PC is awake and on the same Wi-Fi or Tailscale network.', 0);
+    }
+    let text = '';
+    try { text = await response.text(); } finally { clearTimeout(timer); }
+    if (!response.ok) {
+      const error = Core.parseErrorBody(response.status, text, response.headers.get('Retry-After'));
+      throw error;
+    }
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Core.HomeTunesError('bad_response', 'That address answered, but not like HomeTunes.', response.status);
+    }
+  }
+
+  async function authorizedFetch(path, { key = connection && connection.key, timeout = 0 } = {}) {
+    if (!connection || !key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    const controller = new AbortController();
+    const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : 0;
+    try {
+      return await fetch(`${connection.serverUrl}/api/v1${path}`, {
+        headers: { ...authHeaders(key), Accept: '*/*' },
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw new Core.HomeTunesError('timeout', 'HomeTunes took too long to answer.', 0);
+      throw new Core.HomeTunesError('network', 'Could not reach HomeTunes. Check your connection and try again.', 0);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Downloads an authenticated binary response (cover or song) into a Blob.
+   *
+   * In a browser, fetch() carries the Bearer header and hands the result to
+   * <audio>/<img> as a blob: URL. In the Android shell the Capacitor fetch
+   * shim decodes non-JSON bodies as text, which would corrupt audio and
+   * images, so the native CapacitorHttp plugin is asked for base64 instead and
+   * the bytes are rebuilt here before becoming a blob: URL.
+   */
+  async function fetchBlob(path, { timeout = 0, key = connection && connection.key } = {}) {
+    if (!connection || !key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    const url = `${connection.serverUrl}/api/v1${path}`;
+    const headers = { ...authHeaders(key), Accept: '*/*' };
+    if (nativeHttp()) {
+      const response = await nativeRequest(url, { method: 'GET', headers, responseType: 'blob', timeout });
+      const status = Number(response && response.status) || 0;
+      if (status < 200 || status >= 300) {
+        throw Core.parseErrorBody(status, errorText(response && response.data), headerValue(response && response.headers, 'retry-after'));
+      }
+      const contentType = headerValue(response && response.headers, 'content-type') || 'application/octet-stream';
+      if (typeof response.data !== 'string' || !response.data) return new Blob([], { type: contentType });
+      try {
+        return base64ToBlob(response.data, contentType);
+      } catch {
+        throw new Core.HomeTunesError('bad_response', 'HomeTunes sent a file this phone could not read.');
+      }
+    }
+    const response = await authorizedFetch(path, { key, timeout });
+    if (!response.ok) {
+      let text = '';
+      try { text = await response.text(); } catch {}
+      throw Core.parseErrorBody(response.status, text, response.headers.get('Retry-After'));
+    }
+    return response.blob();
+  }
+
+  // ------------------------------------------------------------ library
+
+  function trackFromSong(song, existing = null) {
+    const title = song.title || 'Untitled';
+    const extension = song.mime === 'audio/mp4' ? 'm4a' : 'mp3';
+    const cachedCover = coverUrls.get(song.id) || '';
+    const track = {
+      id: song.id,
+      path: song.id,
+      filename: `${title}.${extension}`,
+      title,
+      artist: song.artist || 'Unknown artist',
+      album: song.album || '',
+      album_artist: song.album_artist || '',
+      composer: '',
+      track: song.track ?? null,
+      disc: song.disc ?? null,
+      year: song.year ?? null,
+      genre: song.genre || '',
+      duration: Number(song.duration_ms) > 0 ? Number(song.duration_ms) / 1000 : 0,
+      duration_ms: Number(song.duration_ms) || 0,
+      mime: song.mime || 'audio/mpeg',
+      size: Number(song.size) || 0,
+      has_cover: Boolean(song.has_cover),
+      url: '',
+      artwork: cachedCover,
+      artworkLoaded: !song.has_cover || Boolean(cachedCover),
+      searchIndexed: true,
+      recommendationIndexed: true,
+      serverSong: true
+    };
+    if (existing) {
+      track.addedAt = existing.addedAt;
+      track.infoPromise = existing.infoPromise;
+      track.artwork = existing.artwork || cachedCover;
+      track.artworkLoaded = existing.artworkLoaded || !song.has_cover || Boolean(cachedCover);
+    }
+    return track;
+  }
+
+  async function syncLibrary() {
+    if (!connection) throw new Core.HomeTunesError('no_server', 'Connect to HomeTunes first.');
+    if (!connected) throw new Core.HomeTunesError('network', 'HomeTunes is not connected right now.', 0);
+    const limit = 1000;
+    const songs = [];
+    let total = 0;
+    let version = 0;
+    for (let offset = 0; ; ) {
+      const page = await request(connection.serverUrl, `/songs?offset=${offset}&limit=${limit}`);
+      if (!page || !Array.isArray(page.songs)) throw new Core.HomeTunesError('bad_response', 'HomeTunes sent an unexpected library response.');
+      total = Number(page.total) || 0;
+      version = Number(page.library_version) || version;
+      songs.push(...page.songs);
+      offset += page.songs.length;
+      if (!page.songs.length || offset >= total) break;
+      if (offset > 1000000) break;
+    }
+    songIndex.clear();
+    const tracks = [];
+    for (const song of songs) {
+      if (!song || typeof song.id !== 'string') continue;
+      songIndex.set(song.id, song);
+      tracks.push(trackFromSong(song));
+    }
+    libraryVersion = version;
+    libraryTotal = tracks.length;
+    updateSettingsUI();
+    return { total: libraryTotal, library_version: version, tracks };
+  }
+
+  async function searchSongs(query, offset = 0, limit = 100) {
+    const params = new URLSearchParams({ q: String(query || ''), offset: String(offset), limit: String(limit) });
+    return request(connection && connection.serverUrl, `/search?${params.toString()}`);
+  }
+
+  function getTrackInfo(songId) {
+    const song = songIndex.get(String(songId));
+    const fallbackDuration = song && Number(song.duration_ms) > 0 ? Number(song.duration_ms) / 1000 : undefined;
+    if (!song || !song.has_cover) return Promise.resolve({ artwork: '', duration: fallbackDuration });
+    const cached = coverUrls.get(song.id);
+    if (cached) return Promise.resolve({ artwork: cached, duration: fallbackDuration });
+    if (coverInflight.has(song.id)) return coverInflight.get(song.id);
+    const task = (async () => {
+      try {
+        const blob = await fetchBlob(`/songs/${encodeURIComponent(song.id)}/cover`, { timeout: 15000 });
+        if (!blob.size) return { artwork: '', duration: fallbackDuration };
+        const url = URL.createObjectURL(blob);
+        coverUrls.set(song.id, url);
+        while (coverUrls.size > 260) {
+          const [oldId, oldUrl] = coverUrls.entries().next().value;
+          coverUrls.delete(oldId);
+          URL.revokeObjectURL(oldUrl);
+        }
+        return { artwork: url, duration: fallbackDuration };
+      } catch (error) {
+        if (error && error.status === 404) return { artwork: '', duration: fallbackDuration };
+        if (error && error.code === 'unauthorized') onAuthLost();
+        throw error;
+      }
+    })().finally(() => coverInflight.delete(song.id));
+    coverInflight.set(song.id, task);
+    return task;
+  }
+
+  function getStreamUrl(songId) {
+    const id = String(songId);
+    if (streamUrls.has(id)) return Promise.resolve(streamUrls.get(id));
+    if (streamInflight.has(id)) return streamInflight.get(id);
+    const task = (async () => {
+      try {
+        const blob = await fetchBlob(`/songs/${encodeURIComponent(id)}/stream`, { timeout: 120000 });
+        if (!blob.size) throw new Core.HomeTunesError('empty_stream', 'HomeTunes sent an empty audio file.');
+        const url = URL.createObjectURL(blob);
+        streamUrls.set(id, url);
+        while (streamUrls.size > 4) {
+          const [oldId, oldUrl] = streamUrls.entries().next().value;
+          streamUrls.delete(oldId);
+          URL.revokeObjectURL(oldUrl);
+        }
+        return url;
+      } catch (error) {
+        if (error && error.code === 'unauthorized') onAuthLost();
+        throw error;
+      }
+    })().finally(() => streamInflight.delete(id));
+    streamInflight.set(id, task);
+    return task;
+  }
+
+  function clearMediaCaches() {
+    for (const url of coverUrls.values()) URL.revokeObjectURL(url);
+    for (const url of streamUrls.values()) URL.revokeObjectURL(url);
+    coverUrls.clear();
+    streamUrls.clear();
+    coverInflight.clear();
+    streamInflight.clear();
+    songIndex.clear();
+  }
+
+  // ------------------------------------------------------------ settings UI
+
+  function updateSettingsUI() {
+    const address = connection ? Core.hostPort(connection.serverUrl) : '';
+    if (ui.settingsServerStatus) {
+      if (connected) {
+        const version = serverInfo && serverInfo.version ? ` \u00b7 HomeTunes ${serverInfo.version}` : '';
+        ui.settingsServerStatus.textContent = `Connected to ${address}${version}`;
+      } else {
+        ui.settingsServerStatus.textContent = connection ? `Not connected \u00b7 ${address}` : 'Not connected';
+      }
+    }
+    if (ui.settingsLibraryStatus) {
+      ui.settingsLibraryStatus.textContent = libraryTotal
+        ? `${libraryTotal} ${libraryTotal === 1 ? 'song' : 'songs'} on HomeTunes${libraryVersion ? ` \u00b7 library v${libraryVersion}` : ''}`
+        : 'Check HomeTunes for new or removed songs';
+    }
+    if (ui.settingsPairingStatus) {
+      ui.settingsPairingStatus.textContent = connected
+        ? `Paired as ${connection.deviceName}`
+        : connection ? 'Not connected to the paired server' : 'Not paired with a server';
+    }
+    if (ui.settingsFolderButton) ui.settingsFolderButton.textContent = connected ? 'Change' : 'Connect';
+    if (ui.settingsPairButton) ui.settingsPairButton.textContent = connected ? 'Unpair' : 'Pair';
+    if (ui.aboutVersion) ui.aboutVersion.textContent = `v${APP_VERSION}`;
+    if (ui.aboutMeta) {
+      const native = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+      ui.aboutMeta.textContent = native ? 'Android \u00b7 HomeTunes client' : 'Web \u00b7 HomeTunes client';
+    }
+  }
+
+  function setLibraryMeta(meta = {}) {
+    if (Number.isFinite(Number(meta.count))) libraryTotal = Number(meta.count);
+    if (Number.isFinite(Number(meta.version)) && Number(meta.version) > 0) libraryVersion = Number(meta.version);
+    updateSettingsUI();
+  }
+
+  // ------------------------------------------------------------ pairing screen
+
+  function fillPairingFields({ serverUrl, code } = {}) {
+    if (ui.pairingServer && serverUrl) ui.pairingServer.value = serverUrl;
+    if (ui.pairingCode && typeof code === 'string') ui.pairingCode.value = code;
+    if (ui.pairingDevice && !ui.pairingDevice.value) ui.pairingDevice.value = readDeviceName();
+    if (ui.pairingServer && !ui.pairingServer.value && connection) ui.pairingServer.value = connection.serverUrl;
+  }
+
+  function setPairingError(message) {
+    if (!ui.pairingError) return;
+    ui.pairingError.textContent = message || '';
+    ui.pairingError.classList.toggle('show', Boolean(message));
+  }
+
+  function stopPairCooldown() {
+    clearInterval(pairCooldownTimer);
+    pairCooldownTimer = 0;
+    pairCooldownLeft = 0;
+    if (ui.pairingSubmit) {
+      ui.pairingSubmit.disabled = false;
+      ui.pairingSubmit.textContent = 'Pair & connect';
+    }
+  }
+
+  function startPairCooldown(seconds) {
+    stopPairCooldown();
+    pairCooldownLeft = Math.max(1, Math.ceil(Number(seconds) || 60));
+    const tick = () => {
+      if (pairCooldownLeft <= 0) { stopPairCooldown(); setPairingError(''); return; }
+      if (ui.pairingSubmit) {
+        ui.pairingSubmit.disabled = true;
+        ui.pairingSubmit.textContent = `Try again in ${pairCooldownLeft}s`;
+      }
+      setPairingError(`Too many wrong codes. A new code was generated. Wait ${pairCooldownLeft}s, then enter the new code shown in HomeTunes.`);
+      pairCooldownLeft--;
+    };
+    tick();
+    pairCooldownTimer = setInterval(tick, 1000);
+  }
+
+  /**
+   * mode: 'pair' (address/code form) or 'offline' (retry the saved key).
+   */
+  function openPairing({ mode = 'pair', allowBack = false, title, message, kicker, serverUrl, code } = {}) {
+    if (!ui.pairingScreen) return;
+    pairingAllowBack = Boolean(allowBack);
+    stopPairCooldown();
+    setPairingError('');
+    ui.pairingScreen.classList.remove('hidden');
+    ui.pairingScreen.classList.toggle('offline', mode === 'offline');
+    if (ui.pairingKicker) ui.pairingKicker.textContent = kicker || (mode === 'offline' ? 'CONNECTION LOST' : 'HOMETUNES');
+    if (ui.pairingTitle) ui.pairingTitle.textContent = title || (mode === 'offline' ? 'HomeTunes is out of reach' : 'Connect to your music');
+    if (ui.pairingMessage) {
+      ui.pairingMessage.textContent = message || (mode === 'offline'
+        ? 'This phone is still paired, but it could not reach HomeTunes. Make sure the PC is awake, HomeTunes is running, and this phone is on the same Wi-Fi or Tailscale network.'
+        : 'Start HomeTunes on your PC, then enter the server address and 6-digit pairing code shown in its window.');
+    }
+    if (ui.pairingLater) ui.pairingLater.classList.toggle('hidden', !pairingAllowBack);
+    if (ui.pairingRetry) ui.pairingRetry.classList.toggle('hidden', mode !== 'offline');
+    fillPairingFields({ serverUrl, code });
+    requestAnimationFrame(() => {
+      if (mode === 'offline') ui.pairingRetry?.focus();
+      else if (!ui.pairingServer.value) ui.pairingServer.focus();
+      else if (!ui.pairingCode.value) ui.pairingCode.focus();
+      else ui.pairingSubmit?.focus();
+    });
+  }
+
+  function closePairing() {
+    if (!ui.pairingScreen) return;
+    stopPairCooldown();
+    ui.pairingScreen.classList.add('hidden');
+    setPairingError('');
+  }
+
+  function onPairingUriInput() {
+    const value = (ui.pairingUri && ui.pairingUri.value || '').trim();
+    if (!value) return;
+    try {
+      const parsed = Core.parsePairingUri(value);
+      if (ui.pairingServer) ui.pairingServer.value = parsed.serverUrl;
+      if (ui.pairingCode && parsed.code) ui.pairingCode.value = parsed.code;
+      setPairingError('');
+    } catch (error) {
+      setPairingError(error.message || 'That pairing link is not valid.');
+    }
+  }
+
+  async function pairAndConnect({ serverUrl, code, deviceName }) {
+    const normalizedServer = Core.normalizeServerUrl(serverUrl);
+    const normalizedCode = Core.normalizePairingCode(code);
+    const name = String(deviceName || '').trim().slice(0, 80) || readDeviceName();
+    if (!Core.isValidPairingCode(normalizedCode)) {
+      throw new Core.HomeTunesError('bad_request', 'Enter the 6-digit pairing code shown in the HomeTunes window.');
+    }
+    const status = await request(normalizedServer, '/status', { auth: false, timeout: 8000 });
+    if (!status || status.name !== 'HomeTunes') {
+      throw new Core.HomeTunesError('bad_response', 'That address answered, but it is not HomeTunes. Check the address and port on your PC.');
+    }
+    if (status.paired) {
+      throw new Core.HomeTunesError('already_paired', 'This server is already paired with a phone. Remove the phone before pairing another.', 409);
+    }
+    const result = await request(normalizedServer, '/pair', {
+      method: 'POST',
+      auth: false,
+      body: { code: normalizedCode, device_name: name },
+      timeout: 10000
+    });
+    if (!result || typeof result.key !== 'string' || result.key.length < 16) {
+      throw new Core.HomeTunesError('bad_response', 'HomeTunes did not return a pairing key.');
+    }
+    const previous = connection;
+    if (previous && previous.serverUrl !== normalizedServer) {
+      // Release the old PC so it does not stay stuck on "Paired" with this phone.
+      try {
+        await request(previous.serverUrl, '/pair', { method: 'DELETE', key: previous.key, timeout: 4000 });
+      } catch {}
+    }
+    saveDeviceName(name);
+    saveConnection({ serverUrl: normalizedServer, key: result.key, deviceName: name, pairedAt: Date.now() });
+    serverInfo = { ...status, paired: true };
+    connected = true;
+    libraryVersion = 0;
+    libraryTotal = 0;
+    closePairing();
+    updateSettingsUI();
+    emit('hometunes:connected', { serverUrl: normalizedServer, deviceName: name });
+  }
+
+  async function handlePairingSubmit(event) {
+    event.preventDefault();
+    if (pairCooldownLeft > 0) return;
+    const serverInput = ui.pairingServer ? ui.pairingServer.value : '';
+    const codeInput = ui.pairingCode ? ui.pairingCode.value : '';
+    let serverUrl;
+    try {
+      const uriValue = ui.pairingUri ? ui.pairingUri.value.trim() : '';
+      if (uriValue && !serverInput.trim()) {
+        const parsed = Core.parsePairingUri(uriValue);
+        serverUrl = parsed.serverUrl;
+        if (!codeInput.trim()) ui.pairingCode.value = parsed.code;
+      } else {
+        serverUrl = Core.normalizeServerUrl(serverInput || uriValue);
+      }
+    } catch (error) {
+      setPairingError(error.message || 'Enter the HomeTunes address shown on your PC.');
+      return;
+    }
+    setPairingError('');
+    if (ui.pairingSubmit) { ui.pairingSubmit.disabled = true; ui.pairingSubmit.textContent = 'Pairing\u2026'; }
+    try {
+      await pairAndConnect({
+        serverUrl,
+        code: ui.pairingCode ? ui.pairingCode.value : '',
+        deviceName: ui.pairingDevice ? ui.pairingDevice.value : ''
+      });
+    } catch (error) {
+      if (ui.pairingSubmit) { ui.pairingSubmit.disabled = false; ui.pairingSubmit.textContent = 'Pair & connect'; }
+      if (error && error.code === 'too_many_attempts') {
+        if (ui.pairingCode) ui.pairingCode.value = '';
+        startPairCooldown(error.retryAfter || 60);
+      } else {
+        setPairingError(Core.friendlyPairingError(error));
+        if (error && error.code === 'invalid_code' && ui.pairingCode) { ui.pairingCode.focus(); ui.pairingCode.select?.(); }
+      }
+      if (error && error.code === 'network') {
+        // Keep what was typed so a small address typo is easy to fix.
+        if (ui.pairingServer) ui.pairingServer.value = serverUrl;
+      }
+    }
+  }
+
+  function onAuthLost(message) {
+    if (!connection) return;
+    const wasConnected = connected;
+    connected = false;
+    serverInfo = null;
+    updateSettingsUI();
+    if (wasConnected) emit('hometunes:disconnected', { reason: 'unauthorized' });
+    stopPairCooldown();
+    setPairingError('');
+    openPairing({
+      mode: 'pair',
+      allowBack: false,
+      kicker: 'PAIR AGAIN',
+      title: 'Pair this phone again',
+      message: message || 'HomeTunes does not recognize this phone anymore. Press Remove Phone in the HomeTunes window, then enter the new 6-digit code shown there.'
+    });
+  }
+
+  // ------------------------------------------------------------ connection checks
+
+  async function verifyConnection({ resolving = false, keepPairingOpen = false } = {}) {
+    if (!connection) {
+      if (resolving) resolveReady({ connected: false });
+      return false;
+    }
+    updateSettingsUI();
+    if (ui.settingsServerStatus) ui.settingsServerStatus.textContent = 'Connecting\u2026';
+    try {
+      const status = await request(connection.serverUrl, '/status', { auth: false, timeout: 6500 });
+      if (!status || status.name !== 'HomeTunes') {
+        throw new Core.HomeTunesError('bad_response', 'That address answered, but it is not HomeTunes. Check that HomeTunes is running on your PC.', 0);
+      }
+      serverInfo = status;
+      if (!status.paired) {
+        throw new Core.HomeTunesError('unpaired', 'HomeTunes is waiting for a phone to pair.', 409);
+      }
+      await request(connection.serverUrl, '/songs?offset=0&limit=1', { auth: true, timeout: 8000 });
+      connected = true;
+      updateSettingsUI();
+      if (!keepPairingOpen && ui.pairingScreen && !ui.pairingScreen.classList.contains('hidden')) closePairing();
+      if (resolving) resolveReady({ connected: true });
+      return true;
+    } catch (error) {
+      connected = false;
+      serverInfo = null;
+      updateSettingsUI();
+      if (error && (error.code === 'unauthorized' || error.code === 'unpaired')) {
+        stopPairCooldown();
+        openPairing({
+          mode: 'pair',
+          allowBack: false,
+          kicker: 'PAIR AGAIN',
+          title: error.code === 'unpaired' ? 'HomeTunes is waiting for a phone' : 'Pair this phone again',
+          message: error.code === 'unpaired'
+            ? 'This phone is not paired with HomeTunes anymore. Enter the new 6-digit code shown in the HomeTunes window on your PC.'
+            : 'HomeTunes does not recognize this phone anymore. Press Remove Phone in the HomeTunes window, then enter the new 6-digit code shown there.',
+          serverUrl: connection.serverUrl
+        });
+        if (resolving) resolveReady({ connected: false });
+        return false;
+      }
+      openPairing({
+        mode: 'offline',
+        allowBack: true,
+        title: 'HomeTunes is out of reach',
+        message: error && error.code === 'bad_response'
+          ? 'That address answered, but it is not HomeTunes. Check the server address in Settings, or start HomeTunes on your PC.'
+          : 'This phone is still paired, but it could not reach HomeTunes. Make sure the PC is awake, HomeTunes is running, and this phone is on the same Wi-Fi or Tailscale network.'
+      });
+      if (resolving) resolveReady({ connected: false });
+      return false;
+    }
+  }
+
+  async function retryConnection() {
+    if (!connection) { openPairing({ mode: 'pair', allowBack: false }); return; }
+    if (ui.pairingRetry) { ui.pairingRetry.disabled = true; ui.pairingRetry.textContent = 'Checking\u2026'; }
+    const ok = await verifyConnection();
+    if (ui.pairingRetry) { ui.pairingRetry.disabled = false; ui.pairingRetry.textContent = 'Try again'; }
+    if (ok) emit('hometunes:connected', { serverUrl: connection.serverUrl, deviceName: connection.deviceName, reconnected: true });
+  }
+
+  async function unpairCurrent({ remote = true } = {}) {
+    const previous = connection;
+    saveConnection(null);
+    connected = false;
+    serverInfo = null;
+    libraryVersion = 0;
+    libraryTotal = 0;
+    updateSettingsUI();
+    emit('hometunes:disconnected', { reason: 'unpaired' });
+    if (!remote || !previous) return true;
+    try {
+      await request(previous.serverUrl, '/pair', { method: 'DELETE', key: previous.key, timeout: 5000 });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // ------------------------------------------------------------ about / updates
+
+  async function checkForUpdates() {
+    if (!ui.checkUpdateButton || !ui.updateStatus) return;
+    if (pendingUpdateUrl) {
+      window.open(pendingUpdateUrl, '_blank', 'noopener');
+      return;
+    }
+    ui.checkUpdateButton.disabled = true;
+    ui.checkUpdateButton.textContent = 'Checking\u2026';
+    if (ui.updateStatus) ui.updateStatus.textContent = 'Checking for updates\u2026';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch(config.UPDATE_API || '', { headers: { Accept: 'application/vnd.github+json' }, signal: controller.signal, cache: 'no-store' });
+      if (!response.ok) throw new Error('Update check failed');
+      const release = await response.json();
+      const latest = String(release.tag_name || release.name || '').replace(/^v/i, '');
+      if (!latest) throw new Error('No version');
+      if (Core.compareVersions(latest, APP_VERSION) <= 0) {
+        ui.updateStatus.textContent = `You're up to date (v${APP_VERSION}).`;
+        ui.checkUpdateButton.textContent = 'Check for updates';
+        return;
+      }
+      const apk = Array.isArray(release.assets) ? release.assets.find((asset) => /\.apk$/i.test(asset.name || '')) : null;
+      const url = apk?.browser_download_url || release.html_url || '';
+      if (!url) throw new Error('No download');
+      pendingUpdateUrl = url;
+      ui.updateStatus.textContent = `v${latest} is available.`;
+      ui.checkUpdateButton.textContent = 'Download update';
+    } catch {
+      ui.updateStatus.textContent = "Couldn't check for updates. Check your connection and try again.";
+      ui.checkUpdateButton.textContent = 'Try again';
+    } finally {
+      clearTimeout(timer);
+      ui.checkUpdateButton.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------ native shell
+
+  function minimizeApp() {
+    try {
+      const plugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (plugin && typeof plugin.minimizeApp === 'function') { plugin.minimizeApp(); return; }
+    } catch {}
+    if (window.matchMedia('(display-mode: standalone)').matches) window.close();
+  }
+
+  function openPairingFromLink(parsed) {
+    if (!parsed) return;
+    const hasSaved = Boolean(connection);
+    openPairing({
+      mode: 'pair',
+      allowBack: hasSaved,
+      title: hasSaved ? 'Connect to HomeTunes' : 'Connect to your music',
+      message: hasSaved
+        ? 'A pairing link was received. Enter the new 6-digit code, or confirm the details below, to pair with this PC. Pairing a different PC replaces this connection on your phone.'
+        : undefined,
+      serverUrl: parsed.serverUrl,
+      code: parsed.code
+    });
+  }
+
+  function parsePairingLink(value) {
+    if (!value) return null;
+    try { return Core.parsePairingUri(value); } catch { return null; }
+  }
+
+  function handleNativeBack() {
+    // The pairing screen is a modal: consume Back while it is up, and only
+    // close it when returning to the app behind it makes sense.
+    if (ui.pairingScreen && !ui.pairingScreen.classList.contains('hidden')) {
+      if (pairingAllowBack) closePairing();
+      return;
+    }
+    const handled = typeof window.handleMyMusicBack === 'function' ? window.handleMyMusicBack() : false;
+    if (!handled) minimizeApp();
+  }
+
+  async function configureNativeShell() {
+    const cap = window.Capacitor;
+    if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return;
+    try {
+      const statusBar = cap.Plugins && cap.Plugins.StatusBar;
+      if (statusBar) {
+        await statusBar.setOverlaysWebView?.({ overlay: false });
+        await statusBar.setBackgroundColor?.({ color: '#0b0b0e' });
+        await statusBar.setStyle?.({ style: 'DARK' });
+      }
+    } catch {}
+    try {
+      const app = cap.Plugins && cap.Plugins.App;
+      if (app && typeof app.addListener === 'function') {
+        app.addListener('backButton', handleNativeBack);
+        // The QR code in HomeTunes opens hometunes://pair?host=...&port=...&code=...
+        app.addListener('appUrlOpen', (event) => {
+          const parsed = parsePairingLink(event && event.url);
+          if (parsed) openPairingFromLink(parsed);
+        });
+      }
+    } catch {}
+  }
+
+  async function readLaunchPairing() {
+    try {
+      const app = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+      if (!app || typeof app.getLaunchUrl !== 'function') return null;
+      const launch = await app.getLaunchUrl();
+      return parsePairingLink(launch && launch.url);
+    } catch {
+      return null;
+    }
+  }
+
+  // ------------------------------------------------------------ wiring
+
+  function bindUi() {
+    if (ui.pairingForm) ui.pairingForm.addEventListener('submit', handlePairingSubmit);
+    if (ui.pairingRetry) ui.pairingRetry.addEventListener('click', retryConnection);
+    if (ui.pairingLater) ui.pairingLater.addEventListener('click', () => { if (pairingAllowBack) closePairing(); });
+    if (ui.pairingUri) {
+      ui.pairingUri.addEventListener('input', onPairingUriInput);
+      ui.pairingUri.addEventListener('change', onPairingUriInput);
+    }
+    if (ui.pairingCode) {
+      ui.pairingCode.addEventListener('input', () => {
+        // Keep digits and a single optional space; the server accepts "123 456".
+        const cleaned = ui.pairingCode.value.replace(/[^\d\s]/g, '').replace(/\s+/g, ' ').slice(0, 7);
+        if (cleaned !== ui.pairingCode.value) ui.pairingCode.value = cleaned;
+        setPairingError('');
+      });
+    }
+    if (ui.pairingServer) ui.pairingServer.addEventListener('input', () => setPairingError(''));
+
+    if (ui.settingsFolderButton) ui.settingsFolderButton.addEventListener('click', () => {
+      if (connected) {
+        openPairing({
+          mode: 'pair',
+          allowBack: true,
+          title: 'Connect to HomeTunes',
+          message: 'Enter the address and 6-digit code from the HomeTunes window on your PC. Pairing a different PC replaces this connection on your phone.',
+          serverUrl: connection ? connection.serverUrl : ''
+        });
+      } else if (connection) {
+        retryConnection();
+      } else {
+        openPairing({ mode: 'pair', allowBack: true, title: 'Connect to your music' });
+      }
+    });
+
+    if (ui.settingsPairButton) ui.settingsPairButton.addEventListener('click', async () => {
+      if (!connection) {
+        openPairing({ mode: 'pair', allowBack: true, title: 'Connect to your music', serverUrl: '' });
+        return;
+      }
+      if (!window.confirm('Unpair this phone from HomeTunes? You will need a new 6-digit code from the PC to connect again.')) return;
+      ui.settingsPairButton.disabled = true;
+      const remoteOk = await unpairCurrent({ remote: true });
+      ui.settingsPairButton.disabled = false;
+      updateSettingsUI();
+      openPairing({
+        mode: 'pair',
+        allowBack: true,
+        kicker: 'UNPAIRED',
+        title: 'This phone was unpaired',
+        message: remoteOk
+          ? 'HomeTunes generated a new 6-digit code. Enter it above to pair again.'
+          : 'This phone forgot the connection. If HomeTunes still shows it as paired, press Remove Phone on the PC, then enter the new code here.',
+        serverUrl: connection ? connection.serverUrl : ''
+      });
+    });
+
+    if (ui.checkUpdateButton) ui.checkUpdateButton.addEventListener('click', checkForUpdates);
+  }
+
+  async function init() {
+    if (ui.aboutVersion) ui.aboutVersion.textContent = `v${APP_VERSION}`;
+    updateSettingsUI();
+    bindUi();
+    void configureNativeShell();
+
+    // Optional `?pairing=<encoded hometunes URI>`, `?server=&code=` links, or
+    // a hometunes://pair launch URL on Android.
+    const params = new URLSearchParams(location.search);
+    let preset = null;
+    try {
+      if (params.get('pairing')) preset = Core.parsePairingUri(params.get('pairing'));
+      else if (params.get('uri')) preset = Core.parsePairingUri(params.get('uri'));
+      else if (params.get('server')) preset = { serverUrl: Core.normalizeServerUrl(params.get('server')), code: Core.normalizePairingCode(params.get('code') || '') };
+    } catch {}
+    if (!preset) preset = await readLaunchPairing();
+
+    if (!connection) {
+      openPairing({
+        mode: 'pair',
+        allowBack: false,
+        title: 'Connect to your music',
+        serverUrl: preset ? preset.serverUrl : '',
+        code: preset ? preset.code : ''
+      });
+      resolveReady({ connected: false });
+      return;
+    }
+
+    if (preset) {
+      // Pairing links arrive from HomeTunes' QR code or a shared URL. Keep the
+      // pre-filled pairing sheet open while the saved connection is checked
+      // silently so the library behind it is ready if the user backs out.
+      openPairingFromLink(preset);
+      await verifyConnection({ resolving: true, keepPairingOpen: true });
+      return;
+    }
+
+    await verifyConnection({ resolving: true });
+  }
+
+  // ------------------------------------------------------------ public bridge
+
+  window.HomeTunes = {
+    ready,
+    version: APP_VERSION,
+    // Exposed for tests and for the native shell.
+    _fetchBlob: fetchBlob,
+    isConnected: () => connected,
+    getServerUrl: () => (connection ? connection.serverUrl : ''),
+    getConnection: () => (connection ? { ...connection } : null),
+    getServerInfo: () => (serverInfo ? { ...serverInfo } : null),
+    getLibraryMeta: () => ({ count: libraryTotal, version: libraryVersion }),
+    setLibraryMeta,
+    status: (serverUrl) => request(Core.normalizeServerUrl(serverUrl), '/status', { auth: false, timeout: 8000 }),
+    pair: pairAndConnect,
+    unpair: unpairCurrent,
+    verify: () => verifyConnection(),
+    reconnect: () => (connection ? retryConnection() : openPairing({ mode: 'pair', allowBack: false })),
+    openPairing: (options) => openPairing({ mode: 'pair', allowBack: true, ...options }),
+    closePairing,
+    syncLibrary,
+    searchSongs,
+    getTrackInfo,
+    getStreamUrl,
+    checkForUpdates
+  };
+
+  // The desktop controller calls `window.player.*`; this is the mobile server
+  // edition of that bridge.
+  window.player = {
+    ready,
+    getTrackInfo: (songId) => getTrackInfo(songId),
+    getTrackSearchInfo: () => Promise.resolve({}),
+    chooseFolder: () => {
+      openPairing({ mode: 'pair', allowBack: true, title: 'Connect to HomeTunes', message: 'Pair with the HomeTunes server on your PC to load its music library.' });
+      return Promise.resolve(null);
+    },
+    scanFolder: () => syncLibrary().then((library) => library.tracks),
+    getMiniMode: () => Promise.resolve(false),
+    setMiniMode: (mini) => Promise.resolve(Boolean(mini)),
+    setMiniQueue: () => Promise.resolve(),
+    close: () => minimizeApp(),
+    minimize: () => minimizeApp(),
+    openDefaultApps: () => Promise.resolve(false)
+  };
+
+  init().catch((error) => {
+    console.error('MyMusic initialization failed:', error);
+    openPairing({ mode: 'pair', allowBack: false, title: 'Connect to your music' });
+    resolveReady({ connected: false });
+  });
+})();
