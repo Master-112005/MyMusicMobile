@@ -54,6 +54,9 @@ jobs:
             android/settings.gradle
             android/app/build.gradle
             android/gradlew
+            android/app/libs/tsnet-android-0.3.0.aar
+            third_party/tsnet-android/LICENSE
+            third_party/tsnet-android/THIRD_PARTY_NOTICES.txt
           )
           missing=""
           for file in "${required[@]}"; do
@@ -133,7 +136,7 @@ jobs:
         uses: android-actions/setup-android@v4
 
       - name: Install the SDK packages the project compiles against
-        run: sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager --install "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
 
       - name: Decode the release keystore
         if: env.KEYSTORE_BASE64 != ''
@@ -208,7 +211,7 @@ jobs:
       - name: Verify the APK signature
         if: steps.gradle.outputs.signed == 'true'
         run: |
-          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
           "$apksigner" verify --print-certs "android/${{ steps.gradle.outputs.apk }}" | tee /tmp/apk-certs.txt
           if ! grep -q "CN=MyMusic" /tmp/apk-certs.txt; then
             echo "::error::The APK was not signed with the MyMusic release key."

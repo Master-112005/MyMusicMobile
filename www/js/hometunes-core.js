@@ -100,6 +100,125 @@
     }
   }
 
+  /**
+   * Splits a saved HomeTunes origin into the host/port the built-in Tailscale
+   * relay needs. Returns null for anything that is not an http(s) origin.
+   */
+  function parseServerTarget(serverUrl) {
+    let url;
+    try {
+      url = new URL(String(serverUrl || '').trim());
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (!url.hostname) return null;
+    let host = url.hostname;
+    if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1);
+    const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return {
+      host,
+      port,
+      protocol: url.protocol.slice(0, -1),
+      origin: `${url.protocol}//${bracketHost(host)}:${port}`
+    };
+  }
+
+  /** Tailscale's CGNAT range, 100.64.0.0/10 (100.64.0.0-100.127.255.255). */
+  function isTailscaleIpv4(host) {
+    const value = String(host || '').trim();
+    const parts = value.split('.');
+    if (parts.length !== 4) return false;
+    const octets = [];
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return false;
+      if (part.length > 1 && part.startsWith('0')) return false;
+      const number = Number(part);
+      if (number > 255) return false;
+      octets.push(number);
+    }
+    return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+  }
+
+  /** Loopback relay origin, or '' if the native port is not usable. */
+  function relayBaseUrl(port) {
+    const value = Number(port);
+    if (!Number.isInteger(value) || value < 1 || value > 65535) return '';
+    return `http://127.0.0.1:${value}`;
+  }
+
+  /**
+   * The single address-switching decision used for every HomeTunes request,
+   * cover and audio URL.
+   *
+   * The saved serverUrl is never rewritten. A Tailscale 100.64.0.0/10 server
+   * is sent through the loopback relay only inside the Android app while the
+   * built-in Tailscale switch is on; all other combinations (home Wi-Fi,
+   * browser build, built-in off, or a relay that is not ready) stay direct.
+   * When the relay is required but not ready, `base` is empty and `reason`
+   * says why; callers wait for the node and then ask again.
+   */
+  function resolveServerBase(serverUrl, options = {}) {
+    let normalized = '';
+    let target = null;
+    try {
+      normalized = normalizeServerUrl(serverUrl);
+      target = parseServerTarget(normalized);
+    } catch {
+      return { base: '', relay: false, pending: false, ready: false, reason: 'bad_server', target: null };
+    }
+    if (!target) return { base: '', relay: false, pending: false, ready: false, reason: 'bad_server', target: null };
+
+    const native = options.native === true;
+    const enabled = options.enabled === true;
+    if (!native || !enabled || !isTailscaleIpv4(target.host)) {
+      return {
+        base: normalized,
+        relay: false,
+        pending: false,
+        ready: true,
+        reason: native && enabled ? 'lan' : 'direct',
+        target
+      };
+    }
+
+    const status = options.status || {};
+    const relayBase = relayBaseUrl(status.relayPort);
+    const nodeConnected = status.connected === true || status.state === 'Running';
+    const targetMatches = status.targetHost === target.host && Number(status.targetPort) === target.port;
+    const relayReady = status.relayReady === true && Boolean(relayBase);
+    if (nodeConnected && relayReady && targetMatches) {
+      return {
+        base: relayBase,
+        relay: true,
+        pending: false,
+        ready: true,
+        reason: 'relay',
+        target,
+        targetMatches
+      };
+    }
+
+    let reason = 'starting';
+    if (status.state === 'NeedsLogin') reason = 'needs_login';
+    else if (status.state === 'NeedsMachineAuth') reason = 'needs_machine_auth';
+    else if (nodeConnected && !relayReady) reason = 'relay_unavailable';
+    else if (nodeConnected && !targetMatches) reason = 'target_mismatch';
+    else if (status.state === 'Stopped' && status.error) reason = 'error';
+    return {
+      base: '',
+      relay: true,
+      pending: true,
+      ready: false,
+      reason,
+      target,
+      targetMatches,
+      nodeConnected,
+      relayReady
+    };
+  }
+
   function parseErrorBody(status, text, retryAfterHeader) {
     let code = '';
     let message = '';
@@ -177,6 +296,10 @@
     isValidPairingCode,
     parsePairingUri,
     hostPort,
+    parseServerTarget,
+    isTailscaleIpv4,
+    relayBaseUrl,
+    resolveServerBase,
     parseErrorBody,
     friendlyPairingError,
     compareVersions,
