@@ -123,6 +123,11 @@ when the native plugin is present: **Built-in Tailscale** (on/off + status) and
 **Tailscale account** (sign in / sign out + status). Both rows stay hidden in
 the browser build and on non-Android builds.
 
+The pairing screen shows a **Tailscale** sign-in row on Android so a new user
+can sign in before pairing; entering a `100.x` address and tapping **Pair &
+connect** also turns the built-in node on and opens Tailscale's login page when
+needed. After signing in, tap **Pair & connect** again.
+
 - The node is `tsnet-android` v0.3.0, vendored as
   `android/app/libs/tsnet-android-0.3.0.aar`. The build checks its pinned
   SHA-256 in `android/app/build.gradle` (`verifyTsnetAar`) before every build.

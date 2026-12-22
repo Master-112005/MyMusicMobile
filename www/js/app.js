@@ -27,6 +27,9 @@
     pairingSubmit: $('pairingSubmit'),
     pairingRetry: $('pairingRetry'),
     pairingLater: $('pairingLater'),
+    pairingTailscale: $('pairingTailscale'),
+    pairingTailscaleStatus: $('pairingTailscaleStatus'),
+    pairingTailscaleAction: $('pairingTailscaleAction'),
     settingsServerStatus: $('settingsServerStatus'),
     settingsLibraryStatus: $('settingsLibraryStatus'),
     settingsPairingStatus: $('settingsPairingStatus'),
@@ -90,6 +93,7 @@
   let tailscaleWaiters = new Set();
   let tailscaleSyncChain = Promise.resolve();
   let tailscaleToggleBusy = false;
+  let pairingTailscaleBusy = false;
   let lastEffectiveBase = '';
   let autoReconnectScheduled = false;
   const ready = new Promise((resolve) => { readyResolve = resolve; });
@@ -207,7 +211,7 @@
   function tailscaleRouteError(route) {
     const reason = route && route.reason;
     if (reason === 'needs_login') {
-      return new Core.HomeTunesError('tailscale_login', 'Sign in to Tailscale in Settings to reach HomeTunes through the built-in Tailscale connection.', 0);
+      return new Core.HomeTunesError('tailscale_login', 'Sign in to Tailscale to reach HomeTunes through the built-in Tailscale connection.', 0);
     }
     if (reason === 'needs_machine_auth') {
       return new Core.HomeTunesError('tailscale_login', 'Approve this phone in Tailscale, then try again.', 0);
@@ -447,19 +451,62 @@
 
   async function signInTailscale() {
     const plugin = tailscalePlugin();
-    if (!plugin) return;
+    if (!plugin || tailscaleToggleBusy) return;
     if (!tailscaleEnabled) {
       await setTailscaleEnabled(true, { openLogin: true });
       return;
     }
+    tailscaleToggleBusy = true;
+    updateSettingsUI();
     try {
       await invokeTailscale(plugin, 'start', { openLogin: true });
       await syncTailscaleForServer(connection ? connection.serverUrl : '');
-    } catch {}
-    resolveTailscaleWaiters();
-    refreshEffectiveRoute();
-    maybeAutoReconnect();
-    updateSettingsUI();
+    } catch {
+      // invokeTailscale stores the readable error in tailscaleStatus.
+    } finally {
+      tailscaleToggleBusy = false;
+      resolveTailscaleWaiters();
+      refreshEffectiveRoute();
+      maybeAutoReconnect();
+      updateSettingsUI();
+    }
+  }
+
+  function isTailscaleServer(serverUrl) {
+    try {
+      const target = Core.parseServerTarget(Core.normalizeServerUrl(serverUrl));
+      return Boolean(target && Core.isTailscaleIpv4(target.host));
+    } catch {
+      return false;
+    }
+  }
+
+  function tailscalePairingSignInError() {
+    return new Core.HomeTunesError(
+      'tailscale_login',
+      'Sign in to Tailscale in the browser, then tap Pair & connect again.'
+    );
+  }
+
+  // A new install starts with the built-in Tailscale node off, and the pairing
+  // screen covers Settings. When the address is a Tailscale 100.x IP, turn the
+  // node on and send the user through Tailscale's browser login first.
+  async function prepareTailscaleForPairing(serverUrl) {
+    const plugin = tailscalePlugin();
+    if (!plugin || !isTailscaleServer(serverUrl)) return;
+    let loginRequested = false;
+    if (!tailscaleEnabled) {
+      loginRequested = true;
+      await setTailscaleEnabled(true, { openLogin: true });
+    }
+    const status = tailscaleStatus;
+    if (status.error) {
+      throw new Core.HomeTunesError('tailscale_unavailable', status.error);
+    }
+    const signedIn = status.connected || status.state === 'Running' || status.signedIn;
+    if (signedIn) return;
+    if (!loginRequested) void signInTailscale();
+    throw tailscalePairingSignInError();
   }
 
   async function signOutTailscale() {
@@ -526,6 +573,65 @@
     if (status.signedIn) return 'Signed in';
     if (tailscaleEnabled && (status.state === 'Starting' || status.state === 'NoState')) return 'Checking\u2026';
     return 'Not signed in';
+  }
+
+  function updatePairingTailscaleUI() {
+    const supported = Boolean(tailscalePlugin());
+    if (ui.pairingTailscale) ui.pairingTailscale.classList.toggle('hidden', !supported);
+    if (!supported) return;
+    const status = tailscaleStatus;
+    const busy = tailscaleToggleBusy || pairingTailscaleBusy;
+    const connected = tailscaleEnabled && (status.connected || status.state === 'Running') && status.signedIn;
+    let text = 'Sign in to reach HomeTunes away from home';
+    let action = 'Sign in';
+    let disabled = false;
+
+    if (connected) {
+      text = status.ips && status.ips[0] ? `Signed in \u00b7 ${status.ips[0]}` : 'Signed in';
+      action = 'Connected';
+      disabled = true;
+    } else if (status.state === 'NeedsMachineAuth') {
+      text = 'Waiting for approval in Tailscale';
+      action = 'Waiting\u2026';
+      disabled = true;
+    } else if (busy) {
+      text = 'Opening Tailscale\u2026';
+      action = 'Connecting\u2026';
+      disabled = true;
+    } else if (status.state === 'NeedsLogin') {
+      text = 'Sign in required';
+      action = 'Sign in';
+    } else if (status.error) {
+      text = status.error;
+      action = 'Try again';
+    } else if (tailscaleEnabled && (status.state === 'Starting' || status.state === 'NoState')) {
+      text = status.signedIn ? 'Connecting\u2026' : 'Sign in required';
+      action = status.signedIn ? 'Connect' : 'Sign in';
+    } else if (status.signedIn) {
+      text = 'Signed in \u00b7 tap to connect';
+      action = 'Connect';
+    }
+
+    if (ui.pairingTailscaleStatus) ui.pairingTailscaleStatus.textContent = text;
+    if (ui.pairingTailscaleAction) {
+      ui.pairingTailscaleAction.textContent = action;
+      ui.pairingTailscaleAction.disabled = disabled;
+    }
+  }
+
+  async function signInTailscaleFromPairing() {
+    const plugin = tailscalePlugin();
+    if (!plugin || pairingTailscaleBusy) return;
+    pairingTailscaleBusy = true;
+    setPairingError('');
+    updateSettingsUI();
+    try {
+      if (!tailscaleEnabled) await setTailscaleEnabled(true, { openLogin: true });
+      else await signInTailscale();
+    } finally {
+      pairingTailscaleBusy = false;
+      updateSettingsUI();
+    }
   }
 
   // ------------------------------------------------------------ transport
@@ -873,6 +979,7 @@
       const native = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
       ui.aboutMeta.textContent = native ? 'Android \u00b7 HomeTunes client' : 'Web \u00b7 HomeTunes client';
     }
+    updatePairingTailscaleUI();
   }
 
   function setLibraryMeta(meta = {}) {
@@ -941,6 +1048,7 @@
     }
     if (ui.pairingLater) ui.pairingLater.classList.toggle('hidden', !pairingAllowBack);
     if (ui.pairingRetry) ui.pairingRetry.classList.toggle('hidden', mode !== 'offline');
+    updatePairingTailscaleUI();
     fillPairingFields({ serverUrl, code });
     requestAnimationFrame(() => {
       if (mode === 'offline') ui.pairingRetry?.focus();
@@ -977,7 +1085,17 @@
     if (!Core.isValidPairingCode(normalizedCode)) {
       throw new Core.HomeTunesError('bad_request', 'Enter the 6-digit pairing code shown in the HomeTunes window.');
     }
-    const status = await request(normalizedServer, '/status', { auth: false, timeout: 8000 });
+    await prepareTailscaleForPairing(normalizedServer);
+    let status;
+    try {
+      status = await request(normalizedServer, '/status', { auth: false, timeout: 8000 });
+    } catch (error) {
+      if (error && error.code === 'tailscale_login' && tailscalePlugin()) {
+        void signInTailscale();
+        throw tailscalePairingSignInError();
+      }
+      throw error;
+    }
     if (!status || status.name !== 'HomeTunes') {
       throw new Core.HomeTunesError('bad_response', 'That address answered, but it is not HomeTunes. Check the address and port on your PC.');
     }
@@ -1507,6 +1625,10 @@
       });
     }
     if (ui.pairingServer) ui.pairingServer.addEventListener('input', () => setPairingError(''));
+
+    if (ui.pairingTailscaleAction) ui.pairingTailscaleAction.addEventListener('click', () => {
+      void signInTailscaleFromPairing();
+    });
 
     if (ui.settingsFolderButton) ui.settingsFolderButton.addEventListener('click', () => {
       if (connected) {

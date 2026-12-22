@@ -103,6 +103,83 @@ body {
   line-height: 1.55;
 }
 
+.pairing-tailscale {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 10px 10px 11px;
+  border: 1px solid var(--ui-line-18);
+  border-radius: 16px;
+  background: linear-gradient(145deg, var(--ui-fill-33), var(--ui-fill-11));
+  box-shadow: inset 0 1px 0 var(--ui-shadow-3);
+}
+
+.pairing-tailscale.hidden {
+  display: none !important;
+}
+
+.pairing-tailscale-icon {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--ui-line-2);
+  border-radius: 50%;
+  background: var(--ui-fill-1);
+  color: var(--ui-text-20);
+}
+
+.pairing-tailscale-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.pairing-tailscale-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pairing-tailscale-copy strong {
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.pairing-tailscale-copy small {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pairing-tailscale-action {
+  flex: none;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--ui-line-2);
+  border-radius: 17px;
+  background: var(--ui-fill-55);
+  color: var(--ui-text-18);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 0.15s, opacity 0.15s;
+}
+
+.pairing-tailscale-action:active {
+  transform: scale(0.96);
+}
+
+.pairing-tailscale-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 #pairingForm {
   display: flex;
   flex-direction: column;
@@ -735,7 +812,8 @@ html[data-theme="light"] .pairing-error {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pairing-actions button {
+  .pairing-actions button,
+  .pairing-tailscale-action {
     transition: none;
   }
 }
