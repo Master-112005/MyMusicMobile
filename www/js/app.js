@@ -9,6 +9,8 @@
   const APP_VERSION = config.APP_VERSION || '1.0.0';
   const STORE_KEY = 'mymusic.connection.v1';
   const DEVICE_KEY = 'mymusic.deviceName';
+  const TAILSCALE_ENABLED_KEY = 'mymusic.builtinTailscaleEnabled';
+  const TAILSCALE_WAIT_MS = 30000;
   const $ = (id) => document.getElementById(id);
 
   const ui = {
@@ -31,6 +33,13 @@
     settingsFolderButton: $('settingsFolderButton'),
     settingsPairButton: $('settingsPairButton'),
     settingsRescanButton: $('settingsRescanButton'),
+    settingsTailscaleRow: $('settingsTailscaleRow'),
+    settingsTailscaleStatus: $('settingsTailscaleStatus'),
+    settingsTailscaleToggle: $('settingsTailscaleToggle'),
+    settingsTailscaleAuthRow: $('settingsTailscaleAuthRow'),
+    settingsTailscaleAuthStatus: $('settingsTailscaleAuthStatus'),
+    settingsTailscaleSignIn: $('settingsTailscaleSignIn'),
+    settingsTailscaleSignOut: $('settingsTailscaleSignOut'),
     aboutVersion: $('aboutVersion'),
     aboutMeta: $('aboutMeta'),
     checkUpdateButton: $('checkUpdateButton'),
@@ -50,6 +59,15 @@
   let pendingUpdate = null;
   let readyResolved = false;
   let readyResolve;
+  let appInitialized = false;
+  let tailscaleEnabled = readTailscaleEnabled();
+  let tailscaleStatus = normalizeTailscaleStatus(null);
+  let tailscaleStatusListener = null;
+  let tailscaleWaiters = new Set();
+  let tailscaleSyncChain = Promise.resolve();
+  let tailscaleToggleBusy = false;
+  let lastEffectiveBase = '';
+  let autoReconnectScheduled = false;
   const ready = new Promise((resolve) => { readyResolve = resolve; });
   function resolveReady(value) {
     if (readyResolved) return;
@@ -106,6 +124,386 @@
     window.dispatchEvent(new CustomEvent(name, { detail }));
   }
 
+  // ------------------------------------------------------------ built-in Tailscale
+
+  function readTailscaleEnabled() {
+    try { return localStorage.getItem(TAILSCALE_ENABLED_KEY) === 'true'; } catch { return false; }
+  }
+
+  function saveTailscaleEnabled(enabled) {
+    try {
+      if (enabled) localStorage.setItem(TAILSCALE_ENABLED_KEY, 'true');
+      else localStorage.removeItem(TAILSCALE_ENABLED_KEY);
+    } catch {}
+  }
+
+  function normalizeTailscaleStatus(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    const state = typeof source.state === 'string' && source.state ? source.state : 'Stopped';
+    const relayPort = Number(source.relayPort);
+    const targetPort = Number(source.targetPort);
+    return {
+      state,
+      running: source.running === true,
+      connected: source.connected === true || state === 'Running',
+      signedIn: source.signedIn === true,
+      authUrl: typeof source.authUrl === 'string' ? source.authUrl : '',
+      error: typeof source.error === 'string' ? source.error : '',
+      relayError: typeof source.relayError === 'string' ? source.relayError : '',
+      relayReady: source.relayReady === true,
+      relayPort: Number.isInteger(relayPort) && relayPort > 0 ? relayPort : 0,
+      targetHost: typeof source.targetHost === 'string' ? source.targetHost : '',
+      targetPort: Number.isInteger(targetPort) && targetPort > 0 ? targetPort : 0,
+      ips: Array.isArray(source.ips) ? source.ips.filter(ip => typeof ip === 'string' && ip) : []
+    };
+  }
+
+  function tailscalePlugin() {
+    const cap = window.Capacitor;
+    if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+    const plugin = cap.Plugins && cap.Plugins.BuiltInTailscale;
+    return plugin && typeof plugin.status === 'function' && typeof plugin.start === 'function' ? plugin : null;
+  }
+
+  function tailscaleOptions() {
+    return {
+      native: Boolean(tailscalePlugin()),
+      enabled: tailscaleEnabled,
+      status: tailscaleStatus
+    };
+  }
+
+  // The one address-switching decision for every API request, cover and audio
+  // URL. The saved serverUrl stays the real HomeTunes address.
+  function serverRoute(serverUrl) {
+    const target = serverUrl || (connection && connection.serverUrl);
+    return Core.resolveServerBase(target, tailscaleOptions());
+  }
+
+  function tailscaleRouteError(route) {
+    const reason = route && route.reason;
+    if (reason === 'needs_login') {
+      return new Core.HomeTunesError('tailscale_login', 'Sign in to Tailscale in Settings to reach HomeTunes through the built-in Tailscale connection.', 0);
+    }
+    if (reason === 'needs_machine_auth') {
+      return new Core.HomeTunesError('tailscale_login', 'Approve this phone in Tailscale, then try again.', 0);
+    }
+    if (reason === 'error' && tailscaleStatus.error) {
+      return new Core.HomeTunesError('tailscale_unavailable', `Built-in Tailscale could not connect: ${tailscaleStatus.error}`, 0);
+    }
+    if (reason === 'relay_unavailable' && tailscaleStatus.relayError) {
+      return new Core.HomeTunesError('tailscale_unavailable', `Built-in Tailscale is connected, but the local relay is unavailable: ${tailscaleStatus.relayError}`, 0);
+    }
+    if (reason === 'bad_server') {
+      return new Core.HomeTunesError('bad_request', 'Enter the HomeTunes address shown on your PC.');
+    }
+    return new Core.HomeTunesError('tailscale_unavailable', 'Built-in Tailscale is still connecting. Wait a moment and try again.', 0);
+  }
+
+  function targetForServer(serverUrl) {
+    try {
+      const normalized = Core.normalizeServerUrl(serverUrl);
+      const target = Core.parseServerTarget(normalized);
+      if (target && Core.isTailscaleIpv4(target.host)) return target;
+    } catch {}
+    return null;
+  }
+
+  async function invokeTailscale(plugin, method, payload) {
+    const target = plugin || tailscalePlugin();
+    if (!target || typeof target[method] !== 'function') return tailscaleStatus;
+    try {
+      const result = await target[method](payload || {});
+      if (result && typeof result === 'object') applyTailscaleStatus(result);
+      return tailscaleStatus;
+    } catch (error) {
+      const message = String((error && error.message) || error || 'Tailscale request failed');
+      applyTailscaleStatus({ ...tailscaleStatus, error: message });
+      throw new Core.HomeTunesError('tailscale_unavailable', message, 0);
+    }
+  }
+
+  // Serialises start/setTarget calls so concurrent requests never race the
+  // native manager. Always start the node before pointing the relay at a host.
+  function syncTailscaleForServer(serverUrl) {
+    const run = async () => {
+      const plugin = tailscalePlugin();
+      if (!plugin || !tailscaleEnabled) return;
+      const target = targetForServer(serverUrl);
+      if (!tailscaleStatus.running || tailscaleStatus.state === 'Stopped') {
+        await invokeTailscale(plugin, 'start', { openLogin: false });
+      }
+      if (target) {
+        const current = tailscaleStatus;
+        const matches = current.targetHost === target.host
+          && current.targetPort === target.port
+          && current.relayReady
+          && !current.relayError;
+        if (!matches) {
+          await invokeTailscale(plugin, 'setTarget', { host: target.host, port: target.port });
+        }
+      }
+    };
+    const next = tailscaleSyncChain.then(run, run);
+    tailscaleSyncChain = next.catch(() => {});
+    return next;
+  }
+
+  function isTerminalTailscaleRoute(route) {
+    if (!route || route.ready) return false;
+    if (!route.relay) return true;
+    if (route.reason === 'needs_login' || route.reason === 'needs_machine_auth' || route.reason === 'error') return true;
+    if (route.reason === 'relay_unavailable' && tailscaleStatus.relayError) return true;
+    // Stopped with no running node and no reported error only happens after a
+    // sign-out or an explicit stop, so there is nothing to wait for.
+    if (tailscaleStatus.state === 'Stopped' && !tailscaleStatus.running && !tailscaleStatus.error) return true;
+    return false;
+  }
+
+  function resolveTailscaleWaiters() {
+    for (const waiter of [...tailscaleWaiters]) {
+      const route = serverRoute(waiter.serverUrl);
+      if (route.ready) {
+        clearTimeout(waiter.timer);
+        tailscaleWaiters.delete(waiter);
+        waiter.resolve(route);
+      } else if (isTerminalTailscaleRoute(route)) {
+        clearTimeout(waiter.timer);
+        tailscaleWaiters.delete(waiter);
+        waiter.reject(tailscaleRouteError(route));
+      }
+    }
+  }
+
+  function waitForTailscaleRoute(serverUrl, timeoutMs = TAILSCALE_WAIT_MS) {
+    const route = serverRoute(serverUrl);
+    if (route.ready) return Promise.resolve(route);
+    if (isTerminalTailscaleRoute(route)) return Promise.reject(tailscaleRouteError(route));
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        serverUrl,
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          tailscaleWaiters.delete(waiter);
+          reject(new Core.HomeTunesError('tailscale_unavailable', 'Built-in Tailscale did not connect in time. Open Settings to check its status.', 0));
+        }, Math.max(1000, Number(timeoutMs) || TAILSCALE_WAIT_MS))
+      };
+      tailscaleWaiters.add(waiter);
+    });
+  }
+
+  // Waits until the built-in node is Running, the relay is listening and the
+  // relay target matches the requested server before any request is sent.
+  async function prepareRoute(serverUrl) {
+    const targetUrl = serverUrl || (connection && connection.serverUrl);
+    if (!targetUrl) throw new Core.HomeTunesError('no_server', 'Connect to HomeTunes first.');
+    let route = serverRoute(targetUrl);
+    if (route.ready) return route;
+    if (route.reason === 'bad_server') throw tailscaleRouteError(route);
+    if (!route.relay) throw new Core.HomeTunesError('network', 'Could not reach HomeTunes. Check that the PC is awake and connected.', 0);
+    await syncTailscaleForServer(targetUrl);
+    route = serverRoute(targetUrl);
+    if (route.ready) return route;
+    return waitForTailscaleRoute(targetUrl, TAILSCALE_WAIT_MS);
+  }
+
+  // Called whenever the enabled flag, connection or native status changes.
+  // If the effective base URL changes (for example the relay gets a new port
+  // after the app/node restarts), cached cover URLs are dropped and music.js is
+  // told to refresh cover + audio URLs.
+  function refreshEffectiveRoute() {
+    if (!connection) {
+      if (lastEffectiveBase) {
+        lastEffectiveBase = '';
+        coverUrls.clear();
+      }
+      return;
+    }
+    const route = serverRoute(connection.serverUrl);
+    if (!route.ready) {
+      if (lastEffectiveBase) {
+        lastEffectiveBase = '';
+        coverUrls.clear();
+      }
+      return;
+    }
+    if (route.base === lastEffectiveBase) return;
+    const previousBase = lastEffectiveBase;
+    lastEffectiveBase = route.base;
+    coverUrls.clear();
+    emit('hometunes:route-changed', {
+      previousBase,
+      base: route.base,
+      relay: route.relay,
+      serverUrl: connection.serverUrl
+    });
+  }
+
+  function applyTailscaleStatus(raw) {
+    tailscaleStatus = normalizeTailscaleStatus(raw);
+    updateSettingsUI();
+    resolveTailscaleWaiters();
+    refreshEffectiveRoute();
+    maybeAutoReconnect();
+  }
+
+  function maybeAutoReconnect() {
+    if (!appInitialized || !connection || connected || autoReconnectScheduled) return;
+    if (tailscaleWaiters.size) return;
+    const route = serverRoute(connection.serverUrl);
+    if (!route.ready) return;
+    const pairingOpen = ui.pairingScreen && !ui.pairingScreen.classList.contains('hidden');
+    // Do not disturb someone who is actively entering a new pairing code.
+    if (pairingOpen && !ui.pairingScreen.classList.contains('offline')) return;
+    autoReconnectScheduled = true;
+    setTimeout(async () => {
+      autoReconnectScheduled = false;
+      if (!connection || connected) return;
+      const ok = await verifyConnection();
+      if (ok) emit('hometunes:connected', { serverUrl: connection.serverUrl, deviceName: connection.deviceName, reconnected: true });
+    }, 0);
+  }
+
+  async function initTailscale() {
+    const plugin = tailscalePlugin();
+    if (!plugin) {
+      updateSettingsUI();
+      return;
+    }
+    try {
+      if (typeof plugin.addListener === 'function' && !tailscaleStatusListener) {
+        tailscaleStatusListener = await plugin.addListener('statusChanged', (event) => {
+          if (event && typeof event === 'object') applyTailscaleStatus(event);
+        });
+      }
+    } catch {}
+    try {
+      const raw = await plugin.status();
+      if (raw && typeof raw === 'object') applyTailscaleStatus(raw);
+    } catch (error) {
+      applyTailscaleStatus({ ...tailscaleStatus, error: String((error && error.message) || error || 'Tailscale status failed') });
+    }
+    if (tailscaleEnabled) {
+      void syncTailscaleForServer(connection ? connection.serverUrl : '').catch(() => {});
+    }
+    updateSettingsUI();
+  }
+
+  async function setTailscaleEnabled(next, { openLogin = false } = {}) {
+    const plugin = tailscalePlugin();
+    if (!plugin || tailscaleToggleBusy) return;
+    const enabled = Boolean(next);
+    tailscaleToggleBusy = true;
+    try {
+      tailscaleEnabled = enabled;
+      saveTailscaleEnabled(enabled);
+      updateSettingsUI();
+      emit('hometunes:tailscale-changed', { enabled });
+      if (!enabled) {
+        // Requests waiting on the relay can now use the saved address directly.
+        resolveTailscaleWaiters();
+        refreshEffectiveRoute();
+        try { await invokeTailscale(plugin, 'stop', {}); } catch {}
+        refreshEffectiveRoute();
+        return;
+      }
+      try {
+        await invokeTailscale(plugin, 'start', { openLogin: Boolean(openLogin) });
+        await syncTailscaleForServer(connection ? connection.serverUrl : '');
+      } catch {}
+      resolveTailscaleWaiters();
+      refreshEffectiveRoute();
+      maybeAutoReconnect();
+    } finally {
+      tailscaleToggleBusy = false;
+      updateSettingsUI();
+    }
+  }
+
+  async function signInTailscale() {
+    const plugin = tailscalePlugin();
+    if (!plugin) return;
+    if (!tailscaleEnabled) {
+      await setTailscaleEnabled(true, { openLogin: true });
+      return;
+    }
+    try {
+      await invokeTailscale(plugin, 'start', { openLogin: true });
+      await syncTailscaleForServer(connection ? connection.serverUrl : '');
+    } catch {}
+    resolveTailscaleWaiters();
+    refreshEffectiveRoute();
+    maybeAutoReconnect();
+    updateSettingsUI();
+  }
+
+  async function signOutTailscale() {
+    const plugin = tailscalePlugin();
+    if (!plugin) return;
+    tailscaleToggleBusy = true;
+    try {
+      // Signing out stops the node and clears its state directory. Turning the
+      // built-in switch off keeps the status honest until the user signs in
+      // again (which starts the node and opens Tailscale's login page).
+      tailscaleEnabled = false;
+      saveTailscaleEnabled(false);
+      emit('hometunes:tailscale-changed', { enabled: false });
+      resolveTailscaleWaiters();
+      try { await invokeTailscale(plugin, 'signOut', {}); } catch {}
+      refreshEffectiveRoute();
+    } finally {
+      tailscaleToggleBusy = false;
+      updateSettingsUI();
+    }
+  }
+
+  function clearTailscaleTarget() {
+    const plugin = tailscalePlugin();
+    if (!plugin) return Promise.resolve();
+    return invokeTailscale(plugin, 'setTarget', { host: '', port: 0 }).catch(() => {});
+  }
+
+  async function refreshTailscaleStatus() {
+    const plugin = tailscalePlugin();
+    if (!plugin) return;
+    try { await invokeTailscale(plugin, 'status', {}); } catch {}
+    if (tailscaleEnabled) {
+      void syncTailscaleForServer(connection ? connection.serverUrl : '').catch(() => {});
+    }
+  }
+
+  function tailscaleStatusText() {
+    if (!tailscaleEnabled) return 'Off';
+    const status = tailscaleStatus;
+    if (status.state === 'NeedsLogin') return 'Sign in required';
+    if (status.state === 'NeedsMachineAuth') return 'Waiting for approval in Tailscale';
+    if (status.error) return status.error;
+    if (status.relayError) return status.relayError;
+    if (status.connected || status.state === 'Running') {
+      const target = connection ? targetForServer(connection.serverUrl) : null;
+      if (target) {
+        const matches = status.relayReady && status.targetHost === target.host && status.targetPort === target.port;
+        if (!matches) return 'Connected \u00b7 relay starting';
+      }
+      return status.ips && status.ips[0] ? `Connected \u00b7 ${status.ips[0]}` : 'Connected';
+    }
+    if (status.state === 'Stopped' && !status.running && !status.signedIn) return 'Not signed in';
+    return 'Connecting\u2026';
+  }
+
+  function tailscaleAuthText() {
+    const status = tailscaleStatus;
+    if (status.state === 'NeedsLogin') return 'Sign in required';
+    if (status.state === 'NeedsMachineAuth') return 'Waiting for Tailscale approval';
+    if (status.connected && status.signedIn) {
+      return status.ips && status.ips[0] ? `Signed in \u00b7 ${status.ips[0]}` : 'Signed in';
+    }
+    if (status.signedIn) return 'Signed in';
+    if (tailscaleEnabled && (status.state === 'Starting' || status.state === 'NoState')) return 'Checking\u2026';
+    return 'Not signed in';
+  }
+
   // ------------------------------------------------------------ transport
 
   function authHeaders(key = connection && connection.key) {
@@ -116,10 +514,16 @@
   // carry the key as `?key=` (accepted only by /stream and /cover on the
   // server). The server also sends CORS headers so the webview can consume
   // the media directly with Range/streaming support.
-  function mediaUrl(path) {
+  function mediaUrlForRoute(route, path) {
     if (!connection || !connection.key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    if (!route || !route.ready || !route.base) throw tailscaleRouteError(route || {});
     const separator = path.includes('?') ? '&' : '?';
-    return `${connection.serverUrl}/api/v1${path}${separator}key=${encodeURIComponent(connection.key)}`;
+    return `${route.base}/api/v1${path}${separator}key=${encodeURIComponent(connection.key)}`;
+  }
+
+  function mediaUrl(path) {
+    if (!connection) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    return mediaUrlForRoute(serverRoute(connection.serverUrl), path);
   }
 
   function nativeHttp() {
@@ -180,9 +584,11 @@
       timeout = 12000,
       headers: extraHeaders = {}
     } = options;
-    const base = serverUrl || (connection && connection.serverUrl);
-    if (!base) throw new Core.HomeTunesError('no_server', 'Connect to HomeTunes first.');
+    const targetUrl = serverUrl || (connection && connection.serverUrl);
+    if (!targetUrl) throw new Core.HomeTunesError('no_server', 'Connect to HomeTunes first.');
     if (auth && !key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    const route = await prepareRoute(targetUrl);
+    const base = route.base;
     const headers = { Accept: 'application/json', ...extraHeaders };
     if (auth && key) headers.Authorization = `Bearer ${key}`;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -324,9 +730,13 @@
     const fallbackDuration = song && Number(song.duration_ms) > 0 ? Number(song.duration_ms) / 1000 : undefined;
     if (!song || !song.has_cover) return Promise.resolve({ artwork: '', duration: fallbackDuration });
     if (!connection || !connection.key) return Promise.resolve({ artwork: '', duration: fallbackDuration });
+    const route = serverRoute(connection.serverUrl);
+    // Covers are restored after a route change by music.js. While the relay is
+    // not ready there is no usable cover URL, so do not cache a broken one.
+    if (!route.ready) return Promise.resolve({ artwork: '', duration: fallbackDuration });
     let url = coverUrls.get(song.id);
     if (!url) {
-      url = mediaUrl(`/songs/${encodeURIComponent(song.id)}/cover`);
+      url = mediaUrlForRoute(route, `/songs/${encodeURIComponent(song.id)}/cover`);
       coverUrls.set(song.id, url);
       while (coverUrls.size > 600) {
         const [oldId] = coverUrls.entries().next().value;
@@ -336,13 +746,15 @@
     return Promise.resolve({ artwork: url, duration: fallbackDuration });
   }
 
-  function getStreamUrl(songId) {
+  async function getStreamUrl(songId) {
     const id = String(songId);
     // A plain progressive HTTP URL lets <audio> start after the first few
     // kilobytes and seek with Range requests. The old blob path downloaded
     // and base64-decoded the entire song before playback could begin, which
     // made Next/Previous feel frozen on the phone.
-    return Promise.resolve(mediaUrl(`/songs/${encodeURIComponent(id)}/stream`));
+    // Wait for the built-in Tailscale node/relay before handing out the URL.
+    const route = await prepareRoute(connection && connection.serverUrl);
+    return mediaUrlForRoute(route, `/songs/${encodeURIComponent(id)}/stream`);
   }
 
   function clearMediaCaches() {
@@ -374,6 +786,26 @@
     }
     if (ui.settingsFolderButton) ui.settingsFolderButton.textContent = connected ? 'Change' : 'Connect';
     if (ui.settingsPairButton) ui.settingsPairButton.textContent = connected ? 'Unpair' : 'Pair';
+
+    const tailscaleSupported = Boolean(tailscalePlugin());
+    if (ui.settingsTailscaleRow) ui.settingsTailscaleRow.classList.toggle('hidden', !tailscaleSupported);
+    if (ui.settingsTailscaleAuthRow) ui.settingsTailscaleAuthRow.classList.toggle('hidden', !tailscaleSupported);
+    if (tailscaleSupported) {
+      if (ui.settingsTailscaleStatus) ui.settingsTailscaleStatus.textContent = tailscaleStatusText();
+      if (ui.settingsTailscaleToggle) {
+        ui.settingsTailscaleToggle.textContent = tailscaleEnabled ? 'Turn off' : 'Turn on';
+        ui.settingsTailscaleToggle.setAttribute('aria-pressed', String(tailscaleEnabled));
+        ui.settingsTailscaleToggle.disabled = tailscaleToggleBusy;
+      }
+      if (ui.settingsTailscaleAuthStatus) ui.settingsTailscaleAuthStatus.textContent = tailscaleAuthText();
+      if (ui.settingsTailscaleSignIn) {
+        ui.settingsTailscaleSignIn.disabled = tailscaleToggleBusy || (tailscaleEnabled && tailscaleStatus.connected && tailscaleStatus.signedIn);
+      }
+      if (ui.settingsTailscaleSignOut) {
+        ui.settingsTailscaleSignOut.disabled = tailscaleToggleBusy || !tailscaleEnabled;
+      }
+    }
+
     if (ui.aboutVersion) ui.aboutVersion.textContent = `v${APP_VERSION}`;
     if (ui.aboutMeta) {
       const native = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
@@ -514,6 +946,7 @@
     libraryTotal = 0;
     closePairing();
     updateSettingsUI();
+    refreshEffectiveRoute();
     emit('hometunes:connected', { serverUrl: normalizedServer, deviceName: name });
   }
 
@@ -599,6 +1032,7 @@
       await request(connection.serverUrl, '/songs?offset=0&limit=1', { auth: true, timeout: 8000 });
       connected = true;
       updateSettingsUI();
+      refreshEffectiveRoute();
       if (!keepPairingOpen && ui.pairingScreen && !ui.pairingScreen.classList.contains('hidden')) closePairing();
       if (resolving) resolveReady({ connected: true });
       return true;
@@ -621,13 +1055,18 @@
         if (resolving) resolveReady({ connected: false });
         return false;
       }
+      const tailscaleIssue = error && (error.code === 'tailscale_login' || error.code === 'tailscale_unavailable');
       openPairing({
         mode: 'offline',
         allowBack: true,
-        title: 'HomeTunes is out of reach',
-        message: error && error.code === 'bad_response'
-          ? 'That address answered, but it is not HomeTunes. Check the server address in Settings, or start HomeTunes on your PC.'
-          : 'This phone is still paired, but it could not reach HomeTunes. Make sure the PC is awake, HomeTunes is running, and this phone is on the same Wi-Fi or Tailscale network.'
+        title: tailscaleIssue
+          ? (error.code === 'tailscale_login' ? 'Sign in to Tailscale' : 'Built-in Tailscale is not ready')
+          : 'HomeTunes is out of reach',
+        message: tailscaleIssue
+          ? error.message
+          : error && error.code === 'bad_response'
+            ? 'That address answered, but it is not HomeTunes. Check the server address in Settings, or start HomeTunes on your PC.'
+            : 'This phone is still paired, but it could not reach HomeTunes. Make sure the PC is awake, HomeTunes is running, and this phone is on the same Wi-Fi or Tailscale network.'
       });
       if (resolving) resolveReady({ connected: false });
       return false;
@@ -649,15 +1088,22 @@
     serverInfo = null;
     libraryVersion = 0;
     libraryTotal = 0;
+    lastEffectiveBase = '';
+    coverUrls.clear();
     updateSettingsUI();
     emit('hometunes:disconnected', { reason: 'unpaired' });
-    if (!remote || !previous) return true;
-    try {
-      await request(previous.serverUrl, '/pair', { method: 'DELETE', key: previous.key, timeout: 5000 });
-      return true;
-    } catch {
-      return false;
+    let remoteOk = true;
+    if (remote && previous) {
+      try {
+        // Keep the relay target until the DELETE has gone through, then close
+        // the relay target so it can never be used for an unpaired server.
+        await request(previous.serverUrl, '/pair', { method: 'DELETE', key: previous.key, timeout: 5000 });
+      } catch {
+        remoteOk = false;
+      }
     }
+    await clearTailscaleTarget();
+    return remoteOk;
   }
 
   // ------------------------------------------------------------ about / updates
@@ -862,6 +1308,11 @@
           const parsed = parsePairingLink(event && event.url);
           if (parsed) openPairingFromLink(parsed);
         });
+        // Status events can arrive while the browser is open for Tailscale
+        // sign-in or while the app is in the background; refresh on return.
+        app.addListener('appStateChange', (state) => {
+          if (state && state.isActive) void refreshTailscaleStatus();
+        });
       }
     } catch {}
   }
@@ -935,6 +1386,17 @@
       });
     });
 
+    if (ui.settingsTailscaleToggle) ui.settingsTailscaleToggle.addEventListener('click', () => {
+      void setTailscaleEnabled(!tailscaleEnabled, { openLogin: true });
+    });
+    if (ui.settingsTailscaleSignIn) ui.settingsTailscaleSignIn.addEventListener('click', () => {
+      void signInTailscale();
+    });
+    if (ui.settingsTailscaleSignOut) ui.settingsTailscaleSignOut.addEventListener('click', async () => {
+      if (!window.confirm('Sign out of Tailscale on this phone? You will need to sign in again to reach HomeTunes away from home.')) return;
+      await signOutTailscale();
+    });
+
     if (ui.checkUpdateButton) ui.checkUpdateButton.addEventListener('click', checkForUpdates);
   }
 
@@ -955,6 +1417,11 @@
     } catch {}
     if (!preset) preset = await readLaunchPairing();
 
+    // Native Tailscale starts (when enabled) before any connection check, so a
+    // saved 100.x server always waits for the node + relay instead of trying
+    // the Tailscale address directly.
+    await initTailscale();
+
     if (!connection) {
       openPairing({
         mode: 'pair',
@@ -963,6 +1430,7 @@
         serverUrl: preset ? preset.serverUrl : '',
         code: preset ? preset.code : ''
       });
+      appInitialized = true;
       resolveReady({ connected: false });
       return;
     }
@@ -973,10 +1441,14 @@
       // silently so the library behind it is ready if the user backs out.
       openPairingFromLink(preset);
       await verifyConnection({ resolving: true, keepPairingOpen: true });
+      appInitialized = true;
+      maybeAutoReconnect();
       return;
     }
 
     await verifyConnection({ resolving: true });
+    appInitialized = true;
+    maybeAutoReconnect();
   }
 
   // ------------------------------------------------------------ public bridge
@@ -1001,6 +1473,8 @@
     searchSongs,
     getTrackInfo,
     getStreamUrl,
+    isBuiltInTailscaleEnabled: () => Boolean(tailscalePlugin()) && tailscaleEnabled,
+    getTailscaleStatus: () => ({ supported: Boolean(tailscalePlugin()), enabled: tailscaleEnabled, status: { ...tailscaleStatus, ips: [...tailscaleStatus.ips] } }),
     checkForUpdates
   };
 
@@ -1025,6 +1499,7 @@
 
   init().catch((error) => {
     console.error('MyMusic initialization failed:', error);
+    appInitialized = true;
     openPairing({ mode: 'pair', allowBack: false, title: 'Connect to your music' });
     resolveReady({ connected: false });
   });

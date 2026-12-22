@@ -3,6 +3,9 @@
 # Built application files
 *.apk
 *.aar
+# The pinned tsnet-android AAR is vendored so builds are reproducible and the
+# SHA-256 check in app/build.gradle always has the exact artifact to verify.
+!app/libs/tsnet-android-0.3.0.aar
 *.ap_
 *.aab
 

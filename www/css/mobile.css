@@ -294,6 +294,22 @@ html[data-theme="light"] .pairing-error {
   font-weight: 600;
 }
 
+.settings-action:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.settings-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-actions .settings-action {
+  padding: 8px 10px;
+}
+
 .about-group > summary > span:nth-child(2) {
   gap: 3px;
 }

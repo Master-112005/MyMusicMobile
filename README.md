@@ -50,8 +50,11 @@ renaming a file on the PC does not break the phone's saved data.
 ## Requirements
 
 - Node.js 20+ (22 is what CI uses)
-- For Android builds: JDK 21 and the Android SDK (platform 35, build-tools 35)
+- For Android builds: JDK 21 and the Android SDK (platform 37, build-tools 36)
+- Android 10 (API 29) or newer for the Android app (required by the bundled
+  `tsnet-android` native library)
 - HomeTunes reachable from the phone over the same Wi-Fi, or over Tailscale
+  (with the Tailscale app or the app's own built-in Tailscale node)
 
 HomeTunes is plain HTTP on the LAN. In the browser build this works as-is. In
 the Android build the WebView loads `https://localhost`, so two things make the
@@ -112,6 +115,57 @@ and icons have to be re-applied, so keep the directory under version control.
   Opening a browser is only a fallback for the web build when the native
   plugin is not present.
 
+### Built-in Tailscale (Android)
+
+The Android app can reach a HomeTunes server on a Tailscale `100.64.0.0/10`
+address without installing the Tailscale app. Settings shows two extra rows
+when the native plugin is present: **Built-in Tailscale** (on/off + status) and
+**Tailscale account** (sign in / sign out + status). Both rows stay hidden in
+the browser build and on non-Android builds.
+
+- The node is `tsnet-android` v0.3.0, vendored as
+  `android/app/libs/tsnet-android-0.3.0.aar`. The build checks its pinned
+  SHA-256 in `android/app/build.gradle` (`verifyTsnetAar`) before every build.
+- Node state lives in `noBackupFilesDir/tailnet` so it is never backed up or
+  restored onto another device. The SOCKS5 proxy password is random for every
+  node start.
+- The node starts with an empty auth key. When sign-in is needed, the login URL
+  reported by Tailscale is opened in the phone's browser; no auth key is stored
+  in the source or APK.
+- Android's WebView cannot speak SOCKS5, so a loopback-only relay
+  (`TailscaleRelay` on `127.0.0.1`, random port) forwards TCP bytes to the one
+  paired HomeTunes Tailscale target through tsnet's authenticated SOCKS5 proxy.
+  It handles many simultaneous connections and streaming/Range requests
+  without buffering whole songs, and refuses any target outside
+  `100.64.0.0/10`.
+- `Node.networkChanged` is called when Wi-Fi/mobile data changes so the node
+  follows the new network.
+- The saved `serverUrl` stays the real address. `resolveServerBase` in
+  `www/js/hometunes-core.js` is the single decision used by API requests,
+  pairing/unpairing, search, cover URLs and audio URLs: when the built-in
+  switch is on and the saved server is a Tailscale `100.x` address, every URL
+  goes to `http://127.0.0.1:<relay port>`; LAN/Wi-Fi addresses and the browser
+  build keep working directly as before. Requests wait until the node is
+  connected and the relay target matches; the app never falls back to a direct
+  `100.x` connection while the built-in relay is enabled but not ready.
+- If the relay gets a new loopback port, covers are re-requested and the
+  current song's stream URL is rebuilt at its current position.
+- Turning the switch off stops the node and closes the relay; signing out also
+  deletes the node state.
+
+Third-party notices and the license for the bundled `tsnet-android` binary are
+in `third_party/tsnet-android/THIRD_PARTY_NOTICES.txt` and
+`third_party/tsnet-android/LICENSE` (the AAR also embeds the notices asset).
+
+### Background playback
+
+`MusicPlaybackService` is a foreground service (`mediaPlayback`) with a
+platform `MediaSession` and media-style notification. It mirrors the `<audio>`
+state from the WebView and sends previous/play-pause/next/seek commands back to
+the app, so music and the built-in Tailscale node keep running with the screen
+off. The notification stays while a track is loaded or while built-in Tailscale
+is on. Android 13+ asks for notification permission once at first launch.
+
 ## Versioning and releases
 
 `package.json` is the single source of truth:
@@ -158,7 +212,9 @@ npm test
 ```
 
 - `tests/hometunes-core.test.mjs` — pairing URL/code parsing, error mapping,
-  version comparison.
+  version comparison, and built-in Tailscale address switching (LAN/browser
+  direct, relay ready, disabled, pending/login/relay errors, target mismatch
+  and `100.64.0.0/10` validation).
 - `tests/app-logic.test.mjs` — recommendation cold start, tracking, finish,
   persistence, pruning, invalidation and empty-library behaviour.
 
@@ -185,4 +241,7 @@ scripts/
   build-android.mjs       gradlew wrapper for npm run build:android
 tests/                    Node unit tests
 android/                  Capacitor Android project
+third_party/tsnet-android/
+  LICENSE                 tsnet-android BSD 3-Clause license
+  THIRD_PARTY_NOTICES.txt bundled third-party licenses (Tailscale, Go, ...)
 ```

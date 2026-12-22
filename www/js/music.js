@@ -19,6 +19,20 @@ const ui = {
   miniQueueButton: $('miniQueueButton'), miniQueuePanel: $('miniQueue'), miniQueueList: $('miniQueueList'), miniQueueClose: $('miniQueueClose'),
   miniRiver: $('miniRiver')
 };
+const mediaBridge = (() => {
+  const cap = window.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
+  const plugin = cap.Plugins && cap.Plugins.MusicMedia;
+  return plugin && typeof plugin.update === 'function' ? plugin : null;
+})();
+let mediaUpdateTimer = 0;
+let mediaLastSentAt = 0;
+let mediaTrackPath = '';
+// Path of the song whose stream URL is currently assigned to <audio>.
+let audioTrackPath = '';
+// Bumped whenever the shared server route changes so stale cover lookups or
+// audio refreshes from the old relay/origin are ignored.
+let mediaRouteGeneration = 0;
 let tracks = [];
 // HomeTunes libraries have no local folder; this namespaces the saved
 // ordering / date-added metadata in localStorage.
@@ -237,6 +251,87 @@ function setPlaying(playing) {
   ui.nowPlayingPlay.querySelector('.mini-play-icon').classList.toggle('hidden', playing);
   ui.nowPlayingPlay.querySelector('.mini-pause-icon').classList.toggle('hidden', !playing);
   ui.nowPlayingPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  schedulePlaybackMediaUpdate(true);
+}
+function mediaPayloadSnapshot() {
+  const track = tracks[currentIndex] || null;
+  const path = track ? track.path : '';
+  const loaded = Boolean(track && audioTrackPath === path && audio.getAttribute('src'));
+  const changed = path !== mediaTrackPath;
+  if (changed) mediaTrackPath = path;
+  const durationSeconds = loaded && Number.isFinite(audio.duration) && audio.duration > 0
+    ? audio.duration
+    : (track && Number(track.duration_ms) > 0 ? Number(track.duration_ms) / 1000 : Number(track?.duration) || 0);
+  const positionSeconds = (!loaded || changed) ? 0 : (Number.isFinite(audio.currentTime) ? audio.currentTime : 0);
+  return {
+    title: track ? (track.title || track.filename.replace(/\.[^.]+$/, '')) : '',
+    artist: track ? (track.artist || '') : '',
+    album: track ? (track.album || '') : '',
+    playing: loaded && !audio.paused && !audio.ended && !audio.error,
+    keepAlive: Boolean(window.HomeTunes?.isBuiltInTailscaleEnabled?.()),
+    durationMs: Math.max(0, Math.round(durationSeconds * 1000)),
+    positionMs: Math.max(0, Math.round(positionSeconds * 1000))
+  };
+}
+function schedulePlaybackMediaUpdate(immediate = false) {
+  if (!mediaBridge) return;
+  if (immediate) {
+    clearTimeout(mediaUpdateTimer);
+    mediaUpdateTimer = 0;
+    mediaLastSentAt = Date.now();
+    void sendPlaybackMediaUpdate();
+    return;
+  }
+  const elapsed = Date.now() - mediaLastSentAt;
+  if (elapsed >= 1000) {
+    mediaLastSentAt = Date.now();
+    void sendPlaybackMediaUpdate();
+    return;
+  }
+  if (mediaUpdateTimer) return;
+  mediaUpdateTimer = setTimeout(() => {
+    mediaUpdateTimer = 0;
+    mediaLastSentAt = Date.now();
+    void sendPlaybackMediaUpdate();
+  }, 1000 - elapsed);
+}
+async function sendPlaybackMediaUpdate() {
+  if (!mediaBridge) return;
+  const payload = mediaPayloadSnapshot();
+  try {
+    if (!payload.title && !payload.playing && !payload.keepAlive) {
+      if (typeof mediaBridge.stop === 'function') await mediaBridge.stop();
+      return;
+    }
+    await mediaBridge.update(payload);
+  } catch {}
+}
+function handleMediaCommand(event) {
+  const command = event && event.command;
+  if (!command) return;
+  if (command === 'next') { ui.nextButton.click(); return; }
+  if (command === 'previous') { ui.previousButton.click(); return; }
+  if (command === 'seek') {
+    if (!audio.getAttribute('src')) return;
+    const seconds = Math.max(0, Number(event.positionMs) / 1000);
+    if (!Number.isFinite(seconds)) return;
+    const max = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : seconds;
+    audio.currentTime = Math.min(seconds, max);
+    schedulePlaybackMediaUpdate(true);
+    return;
+  }
+  if (command === 'pause') {
+    if (!audio.paused) audio.pause();
+    return;
+  }
+  if (command === 'toggle') { ui.playButton.click(); return; }
+  if (command === 'play') {
+    if (!audio.getAttribute('src')) {
+      if (tracks.length) void playTrack(Math.max(0, currentIndex), true);
+      return;
+    }
+    if (audio.paused) audio.play().catch(() => showToast('This audio format could not be played on this phone'));
+  }
 }
 function paintRange(input, percent) { input.style.setProperty('--progress', `${Math.max(0, Math.min(100, percent))}%`); }
 function setSeekValue(value) {
@@ -1219,14 +1314,22 @@ function trackSearchFields(track, field = null) {
 }
 function fetchTrackInfo(track) {
   if (!track.infoPromise) {
+    const generation = mediaRouteGeneration;
     track.infoPromise = window.player.getTrackInfo(track.path)
       .then(info => {
+        // A route change cleared this cache while the lookup was in flight.
+        if (generation !== mediaRouteGeneration) return null;
         track.artwork = info?.artwork || '';
         if (Number.isFinite(Number(info?.duration)) && Number(info.duration) > 0) track.duration = Number(info.duration);
         return info;
       })
-      .catch(error => { track.artwork = ''; throw error; })
-      .finally(() => { track.artworkLoaded = true; });
+      .catch(error => {
+        if (generation === mediaRouteGeneration) track.artwork = '';
+        throw error;
+      })
+      .finally(() => {
+        if (generation === mediaRouteGeneration) track.artworkLoaded = true;
+      });
   }
   return track.infoPromise;
 }
@@ -1955,6 +2058,7 @@ async function playTrack(index, autoplay = true, oneOff = false) {
   ui.trackArtist.textContent = 'Loading from HomeTunes\u2026';
   updatePlaybackHeader();
   resetArtwork(); updateFavorite(); updateNowPlaying(); renderQueue();
+  schedulePlaybackMediaUpdate(true);
   const infoPromise = fetchTrackInfo(track).catch(() => null);
   let streamUrl;
   try {
@@ -1967,6 +2071,7 @@ async function playTrack(index, autoplay = true, oneOff = false) {
     return;
   }
   if (request !== trackRequest) return;
+  audioTrackPath = track.path;
   audio.src = streamUrl;
   audio.load();
   const playback = autoplay ? audio.play().then(() => true).catch(() => false) : Promise.resolve(true);
@@ -2055,6 +2160,7 @@ function reconcileLibraryScan(found, previousTrackPath = tracks[currentIndex]?.p
   if (currentWasRemoved) {
     ++trackRequest;
     currentIndex = -1;
+    audioTrackPath = '';
     audio.pause(); audio.removeAttribute('src'); audio.load();
     pendingResume = null;
     if (localStorage.getItem('lastPlayedTrack')?.toLocaleLowerCase() === previousKey) {
@@ -2949,9 +3055,11 @@ audio.addEventListener('play', () => {
   recommendationSessionPosition = audio.currentTime;
 });
 audio.addEventListener('pause', () => { savePlaybackPosition(true); recommender.flush(); setPlaying(false); stopVisualizer(); renderQueue(); });
+audio.addEventListener('seeked', () => schedulePlaybackMediaUpdate(true));
 audio.addEventListener('timeupdate', () => {
   if (seekPointerActive) return;
   savePlaybackPosition();
+  schedulePlaybackMediaUpdate(false);
   const track = tracks[currentIndex];
   if (!audio.paused && track && recommender.isTracking(track.path)) {
     recommender.recordProgress(track.path, audio.currentTime - recommendationSessionPosition);
@@ -2965,6 +3073,7 @@ audio.addEventListener('timeupdate', () => {
 });
 audio.addEventListener('loadedmetadata', () => {
   if (Number.isFinite(audio.duration)) ui.duration.textContent = formatTime(audio.duration);
+  schedulePlaybackMediaUpdate(true);
   if (!pendingResume) return;
   if (tracks[currentIndex]?.path.toLocaleLowerCase() !== pendingResume.path.toLocaleLowerCase()) { pendingResume = null; return; }
   const resumeAt = Number.isFinite(audio.duration) ? Math.min(pendingResume.time, Math.max(0, audio.duration - 0.25)) : pendingResume.time;
@@ -2984,6 +3093,67 @@ audio.addEventListener('error', () => {
   else setPlaying(false);
 });
 window.addEventListener('pagehide', () => { savePlaybackPosition(true); recommender.flush(); });
+
+// When the shared HomeTunes route changes (for example the built-in Tailscale
+// relay gets a new loopback port after a restart), cover and stream URLs from
+// the old origin stop working. Reload the current song at its position and
+// let visible artwork refetch through the new base URL.
+function resetCachedArtworkForRoute() {
+  mediaRouteGeneration += 1;
+  for (const track of tracks) {
+    if (!track.has_cover) continue;
+    track.artwork = '';
+    track.infoPromise = null;
+    track.artworkLoaded = false;
+  }
+  queueSignature = '';
+  recommendationSignature = '';
+  queueArtworkObserver.disconnect();
+  miniQueueArtworkObserver.disconnect();
+  recommendationArtworkObserver.disconnect();
+}
+async function refreshCurrentArtwork(track = tracks[currentIndex]) {
+  if (!track || !track.has_cover) return;
+  const request = trackRequest;
+  const generation = mediaRouteGeneration;
+  const info = await fetchTrackInfo(track).catch(() => null);
+  if (generation !== mediaRouteGeneration || request !== trackRequest || tracks[currentIndex] !== track) return;
+  if (info?.artwork) {
+    ui.artwork.style.backgroundImage = `url("${info.artwork}")`;
+    ui.artwork.classList.add('has-art');
+    setVisualizerTint(info.artwork);
+    updateNowPlaying();
+  }
+}
+async function refreshAudioForRouteChange() {
+  const track = tracks[currentIndex];
+  if (!track || !audio.getAttribute('src') || audioTrackPath !== track.path) return;
+  const request = trackRequest;
+  const generation = mediaRouteGeneration;
+  const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+  const shouldPlay = !audio.paused;
+  let streamUrl;
+  try { streamUrl = await window.HomeTunes.getStreamUrl(track.path); } catch { return; }
+  if (generation !== mediaRouteGeneration || request !== trackRequest || tracks[currentIndex] !== track || audioTrackPath !== track.path) return;
+  if (streamUrl === audio.src) return;
+  const pendingTime = pendingResume?.path?.toLocaleLowerCase() === track.path.toLocaleLowerCase() ? pendingResume.time : position;
+  pendingResume = { path: track.path, time: pendingTime };
+  audio.src = streamUrl;
+  audio.load();
+  if (shouldPlay) audio.play().catch(() => {});
+}
+function handleMediaRouteChange() {
+  resetCachedArtworkForRoute();
+  const current = tracks[currentIndex] || null;
+  resetArtwork();
+  renderQueue(true);
+  if (miniQueueOpen) renderMiniQueue();
+  if (homeView === 'home') renderRecommendationPreview();
+  void refreshCurrentArtwork(current);
+  void refreshAudioForRouteChange();
+}
+window.addEventListener('hometunes:route-changed', handleMediaRouteChange);
+window.addEventListener('hometunes:tailscale-changed', () => schedulePlaybackMediaUpdate(true));
 
 function restoreLastSession() {
   if (!tracks.length || currentIndex >= 0 || !audio.paused) return;
@@ -3031,8 +3201,21 @@ window.addEventListener('hometunes:connected', () => {
 window.addEventListener('hometunes:disconnected', () => {
   serverLibraryLoadedFor = '';
   ++trackRequest;
+  audioTrackPath = '';
   audio.pause(); audio.removeAttribute('src'); audio.load(); setPlaying(false);
 });
+
+// Lock-screen / notification transport controls come back from the native
+// foreground service as mediaCommand events.
+if (mediaBridge && typeof mediaBridge.addListener === 'function') {
+  try {
+    const mediaListener = mediaBridge.addListener('mediaCommand', handleMediaCommand);
+    if (mediaListener && typeof mediaListener.catch === 'function') mediaListener.catch(() => {});
+  } catch {}
+}
+// Publish the current state (or just keep the built-in Tailscale node in the
+// foreground when nothing is playing yet).
+if (mediaBridge) schedulePlaybackMediaUpdate(true);
 
 showHome(); updateNowPlaying();
 miniModeSyncPending = false;

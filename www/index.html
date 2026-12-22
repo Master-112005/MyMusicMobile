@@ -8,7 +8,7 @@
     />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src http: https: ws: wss:;"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' blob: data: http: https:; connect-src http: https: ws: wss:;"
     />
     <meta name="theme-color" content="#0b0b0e" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -906,6 +906,31 @@
               <strong>Pairing</strong><small id="settingsPairingStatus">This phone is paired with HomeTunes</small>
             </div>
             <button class="settings-action" id="settingsPairButton">Unpair</button>
+          </div>
+          <div class="settings-row tailscale-setting hidden" id="settingsTailscaleRow">
+            <div class="settings-icon">
+              <svg viewBox="0 0 24 24">
+                <path fill="currentColor" stroke="none" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm6.92 6h-2.95a15.7 15.7 0 0 0-1.38-3.56A8.03 8.03 0 0 1 18.92 8ZM12 4.04c.83 1.2 1.48 2.53 1.9 3.96h-3.8c.42-1.43 1.07-2.76 1.9-3.96ZM4.26 14a7.82 7.82 0 0 1 0-4h3.38a16.5 16.5 0 0 0 0 4H4.26Zm.82 2h2.95c.32 1.25.78 2.45 1.38 3.56A7.99 7.99 0 0 1 5.08 16Zm2.95-8H5.08a7.99 7.99 0 0 1 4.33-3.56A15.7 15.7 0 0 0 8.03 8ZM12 19.96a14.2 14.2 0 0 1-1.9-3.96h3.8a14.2 14.2 0 0 1-1.9 3.96ZM14.34 14H9.66a14.4 14.4 0 0 1 0-4h4.68a14.4 14.4 0 0 1 0 4Zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h2.95a8.03 8.03 0 0 1-4.33 3.56ZM16.36 14a16.5 16.5 0 0 0 0-4h3.38a7.82 7.82 0 0 1 0 4h-3.38Z"/>
+              </svg>
+            </div>
+            <div>
+              <strong>Built-in Tailscale</strong><small id="settingsTailscaleStatus">Off</small>
+            </div>
+            <button class="settings-action" id="settingsTailscaleToggle" type="button">Turn on</button>
+          </div>
+          <div class="settings-row tailscale-setting hidden" id="settingsTailscaleAuthRow">
+            <div class="settings-icon">
+              <svg viewBox="0 0 24 24">
+                <path fill="currentColor" stroke="none" d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>
+              </svg>
+            </div>
+            <div>
+              <strong>Tailscale account</strong><small id="settingsTailscaleAuthStatus">Not signed in</small>
+            </div>
+            <div class="settings-actions">
+              <button class="settings-action" id="settingsTailscaleSignIn" type="button">Sign in</button>
+              <button class="settings-action" id="settingsTailscaleSignOut" type="button">Sign out</button>
+            </div>
           </div>
           <details class="about-group" id="aboutGroup">
             <summary class="settings-row about-summary">

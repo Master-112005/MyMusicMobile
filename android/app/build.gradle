@@ -7,8 +7,8 @@ android {
         applicationId "com.myplayer.music"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 10002
-        versionName "1.0.2"
+        versionCode 10003
+        versionName "1.0.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -34,7 +34,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (releaseKeystore) {
                 signingConfig signingConfigs.release
             }
@@ -50,6 +50,9 @@ repositories {
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
+    // Built-in Tailscale node (tsnet-android v0.3.0). The AAR is vendored and
+    // checked against the pinned release SHA-256 below on every build.
+    implementation(name: 'tsnet-android-0.3.0', ext: 'aar')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
@@ -61,6 +64,25 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// tsnet-android release v0.3.0: pin the exact AAR hash published beside the
+// release (https://github.com/jacobtabak/tsnet-android/releases/tag/v0.3.0).
+def tsnetAarFile = file('libs/tsnet-android-0.3.0.aar')
+def tsnetAarSha256 = '35cf82309c50cdf44157d481900492aa50755f111ab9c4ea3380aa176cbb7cae'
+tasks.register('verifyTsnetAar') {
+    inputs.file(tsnetAarFile)
+    doLast {
+        if (!tsnetAarFile.exists()) {
+            throw new GradleException("Missing ${tsnetAarFile}. Download tsnet-android-0.3.0.aar from the pinned release.")
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(tsnetAarFile.bytes)
+        def actual = new BigInteger(1, digest).toString(16).padLeft(64, '0')
+        if (!actual.equalsIgnoreCase(tsnetAarSha256)) {
+            throw new GradleException("tsnet-android-0.3.0.aar SHA-256 mismatch: expected ${tsnetAarSha256}, got ${actual}")
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'verifyTsnetAar' }
 
 try {
     def servicesJSON = file('google-services.json')
