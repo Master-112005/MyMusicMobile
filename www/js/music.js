@@ -1,4 +1,7 @@
 const audio = document.getElementById('audio');
+// Streams are served by HomeTunes as plain HTTP media URLs; anonymous CORS
+// lets the Web Audio visualizer read the samples without silencing playback.
+audio.crossOrigin = 'anonymous';
 const $ = id => document.getElementById(id);
 const ui = {
   searchButton: $('searchButton'), searchInput: $('searchInput'), modeToggle: $('modeToggle'), minimizeButton: $('minimizeButton'), closeButton: $('closeButton'), miniMuteButton: $('miniMuteButton'), playerBackButton: $('playerBackButton'),
@@ -73,6 +76,14 @@ const windowShell = document.querySelector('.window-shell');
 let queueSignature = '';
 let queueViewKey = '';
 let queueRefreshTimer = 0;
+// The song list renders a first screenful immediately and appends the rest in
+// small batches while scrolling. Building every row up front made a sort take
+// several seconds on a phone for a large library.
+let queueMatches = [];
+let queueRendered = 0;
+let queueVisibleTracks = [];
+let draggedRow = null;
+const QUEUE_BATCH_SIZE = 40;
 let playlistGridSignature = '';
 let recommendationSignature = '';
 let trackPathMap = new Map();
@@ -234,17 +245,23 @@ function setSeekValue(value) {
   ui.seekBar.setAttribute('aria-valuenow', String(clamped));
   paintRange(ui.seekBar, clamped / 10);
 }
+// One shared collator: calling localeCompare with options on every pair made
+// sorting a large library take seconds on a phone.
+const trackNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+function compareTrackNames(left, right) {
+  return trackNameCollator.compare(left, right);
+}
 // The order songs appear in the current view. With Shuffle off this is also
 // the order they play in, so sorting a playlist sorts its queue too.
 function applySortOrder(list) {
-  if (sortMode === 'title') return [...list].sort((a, b) => (a.title || a.filename.replace(/\.[^.]+$/, '')).localeCompare(b.title || b.filename.replace(/\.[^.]+$/, ''), undefined, { numeric: true, sensitivity: 'base' }));
-  if (sortMode === 'date-added') return [...list].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' }));
+  if (sortMode === 'title') return [...list].sort((a, b) => compareTrackNames(a.title || a.filename.replace(/\.[^.]+$/, ''), b.title || b.filename.replace(/\.[^.]+$/, '')));
+  if (sortMode === 'date-added') return [...list].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0) || compareTrackNames(a.filename, b.filename));
   return list;
 }
 function sourceTrackPaths() {
   if (playbackSource?.type === 'playlist') {
     const playlistTracks = playlists.find(item => item.id === playbackSource.id)?.tracks || [];
-    return applySortOrder(playlistTracks.map(path => tracks.find(track => track.path === path)).filter(Boolean)).map(track => track.path);
+    return applySortOrder(playlistTracks.map(trackForPath).filter(Boolean)).map(track => track.path);
   }
   if (playbackSource?.type === 'favorites') return applySortOrder(tracks.filter(track => favorites.has(track.path))).map(track => track.path);
   if (playbackSource?.type === 'recommendations') return playbackPaths || recommender.recommend(currentIndex);
@@ -254,7 +271,13 @@ function setPlaybackPaths(paths, firstPath = tracks[currentIndex]?.path) {
   playNextPaths = [];
   playbackResumePath = '';
   playbackResumeActive = false;
-  const available = [...new Set(paths)].filter(path => tracks.some(track => track.path === path));
+  const seenPaths = new Set();
+  const available = [];
+  for (const path of paths) {
+    if (seenPaths.has(path) || !trackForPath(path)) continue;
+    seenPaths.add(path);
+    available.push(path);
+  }
   if (shuffle && available.length > 1) {
     for (let i = available.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -350,6 +373,9 @@ function setVisualizerTint(artwork) {
   updateDiscTint();
   if (!artwork) return;
   const image = new Image();
+  // The cover URL is cross-origin on Android; ask for CORS so the canvas used
+  // to sample its colour is not tainted.
+  image.crossOrigin = 'anonymous';
   image.onload = () => {
     if (visualizerTintSource !== artwork) return;
     const size = 32, sample = document.createElement('canvas');
@@ -1110,7 +1136,7 @@ function restoreTrackOrder() {
   try {
     const saved = JSON.parse(localStorage.getItem(orderKey()) || '[]');
     const order = new Map((Array.isArray(saved) ? saved : []).map((file, index) => [file, index]));
-    tracks.sort((a, b) => (order.get(a.path) ?? Infinity) - (order.get(b.path) ?? Infinity) || a.filename.localeCompare(b.filename, undefined, { numeric: true, sensitivity: 'base' }));
+    tracks.sort((a, b) => (order.get(a.path) ?? Infinity) - (order.get(b.path) ?? Infinity) || compareTrackNames(a.filename, b.filename));
   } catch {}
 }
 function saveTrackOrder() { if (folder) localStorage.setItem(orderKey(), JSON.stringify(tracks.map(track => track.path))); }
@@ -1292,6 +1318,23 @@ function indexRecommendationMetadata() {
 const QUEUE_PLAYING_ICON = '<svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="7" width="2" height="4" rx="1"/><rect x="6" y="4" width="2" height="10" rx="1"/><rect x="10" y="2" width="2" height="14" rx="1"/><rect x="14" y="6" width="2" height="6" rx="1"/></svg>';
 const QUEUE_PAUSE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5.75 3C4.78 3 4 3.78 4 4.75v14.5c0 .97.78 1.75 1.75 1.75h3.5c.96 0 1.75-.78 1.75-1.75V4.75C11 3.78 10.2 3 9.25 3h-3.5Zm9 0C13.78 3 13 3.78 13 4.75v14.5c0 .97.78 1.75 1.75 1.75h3.5c.96 0 1.75-.78 1.75-1.75V4.75C20 3.78 19.2 3 18.25 3h-3.5Z"/></svg>';
 const QUEUE_PLAY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M5 5.27c0-1.7 1.83-2.79 3.33-1.97l12.36 6.72a2.25 2.25 0 0 1 0 3.96L8.33 20.7A2.25 2.25 0 0 1 5 18.73V5.27Z"/></svg>';
+const QUEUE_FAVORITE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
+// One row prototype is parsed a single time; every song row is a cheap clone.
+const queueRowTemplate = document.createElement('template');
+queueRowTemplate.innerHTML =
+  '<div class="queue-item">' +
+    '<span class="queue-swipe-hint next" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M13.27 4.2a.75.75 0 0 0-1.04 1.1l6.25 5.95H3.75a.75.75 0 0 0 0 1.5h14.73l-6.25 5.95a.75.75 0 0 0 1.04 1.1l7.42-7.08a1 1 0 0 0 0-1.44L13.27 4.2Z"/></svg></span>' +
+    '<span class="queue-swipe-hint remove" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="m4.4 4.55.07-.08a.75.75 0 0 1 .98-.07l.08.07L12 10.94l6.47-6.47a.75.75 0 1 1 1.06 1.06L13.06 12l6.47 6.47c.27.27.3.68.07.98l-.07.08a.75.75 0 0 1-.98.07l-.08-.07L12 13.06l-6.47 6.47a.75.75 0 0 1-1.06-1.06L10.94 12 4.47 5.53a.75.75 0 0 1-.07-.98l.07-.08-.07.08Z"/></svg></span>' +
+    '<div class="queue-item-content">' +
+      '<span class="queue-index-cell">' +
+        '<span class="queue-artwork" aria-hidden="true"><span class="queue-artwork-fallback">\u266b</span></span>' +
+        '<button type="button" class="queue-play" title="Play" aria-label="Play" data-state="play">' + QUEUE_PLAY_ICON + '</button>' +
+      '</span>' +
+      '<button type="button" class="queue-select"><span class="queue-track"><strong></strong><span></span></span></button>' +
+      '<button type="button" class="queue-add" title="Add to playlist">+</button>' +
+      '<button type="button" class="queue-favorite" title="Add to favorites" aria-label="Add to favorites" aria-pressed="false">' + QUEUE_FAVORITE_ICON + '</button>' +
+    '</div>' +
+  '</div>';
 function queueSurfaceVisible() {
   return windowShell.classList.contains('home-open') && !ui.homeLibrary.classList.contains('hidden');
 }
@@ -1392,6 +1435,198 @@ function scheduleArtworkWarmup() {
   clearTimeout(artworkWarmupTimer);
   artworkWarmupTimer = setTimeout(warmLibraryArtwork, 700);
 }
+function buildQueueRow({ track, index }) {
+  const row = queueRowTemplate.content.firstElementChild.cloneNode(true);
+  const isCurrent = index === currentIndex;
+  const playing = isCurrent && !audio.paused;
+  const queued = playNextPaths.includes(track.path);
+  const queueView = homeView === 'queue';
+  const currentPath = tracks[currentIndex]?.path;
+  row.className = 'queue-item' + (isCurrent ? ' current' : '') + (queued ? ' queued-next' : '');
+  const canReorder = queueView ? track.path !== currentPath : (homeView === 'all' || homeView === 'playlist') && !shuffle && sortMode === 'manual';
+  row.draggable = canReorder;
+  row.dataset.index = String(index);
+  row.dataset.path = track.path;
+  row.__track = track;
+  row.title = row.draggable ? (queueView ? 'Drag to move in the queue' : 'Drag to reorder') : '';
+  row.dataset.canRemove = queued || homeView === 'playlist' || (queueView && track.path !== currentPath) ? '1' : '0';
+  const artwork = row.querySelector('.queue-artwork');
+  if (track.artwork) paintQueueArtwork(artwork, track);
+  else if (!track.artworkLoaded) { artwork.__musicTrack = track; queueArtworkObserver.observe(artwork); }
+  if (playing) {
+    const marker = document.createElement('span');
+    marker.className = 'queue-artwork-playing';
+    marker.setAttribute('aria-label', 'Now playing');
+    marker.innerHTML = QUEUE_PLAYING_ICON;
+    artwork.append(marker);
+  }
+  const favorite = row.querySelector('.queue-favorite');
+  const isFavorite = favorites.has(track.path);
+  favorite.classList.toggle('active', isFavorite);
+  favorite.title = isFavorite ? 'Remove from favorites' : 'Add to favorites';
+  favorite.setAttribute('aria-label', favorite.title);
+  favorite.setAttribute('aria-pressed', String(isFavorite));
+  const titleText = track.title || track.filename.replace(/\.[^.]+$/, '');
+  const artistText = track.artist || 'Tap to play';
+  const label = track.title || track.filename;
+  const selectButton = row.querySelector('.queue-select');
+  selectButton.setAttribute('aria-label', `Play ${label}`);
+  row.querySelector('.queue-track strong').textContent = titleText;
+  row.querySelector('.queue-track span').textContent = artistText;
+  const action = row.querySelector('.queue-add');
+  if (homeView === 'playlist' || queueView) action.remove();
+  else action.setAttribute('aria-label', `${action.title}: ${label}`);
+  const playButton = row.querySelector('.queue-play');
+  playButton.setAttribute('aria-label', `Play ${label}`);
+  if (playing) {
+    playButton.innerHTML = QUEUE_PAUSE_ICON;
+    playButton.dataset.state = 'pause';
+  }
+  return row;
+}
+function playFromQueueRow(row) {
+  if (!row) return;
+  const track = row.__track;
+  if (!track) return;
+  if (suppressRowClick) { suppressRowClick = false; return; }
+  const queueRow = homeView === 'queue';
+  const playlist = homeView === 'playlist' ? playlists.find(item => item.id === selectedPlaylistId) : null;
+  if (!queueRow) playbackSource = playlist ? { type: 'playlist', id: playlist.id } : homeView === 'favorites' ? { type: 'favorites' } : homeView === 'recommendations' ? { type: 'recommendations' } : { type: 'all' };
+  const queuedOneOff = queueRow && playNextPaths.includes(track.path);
+  if (queueRow) playNextPaths = playNextPaths.filter(path => path !== track.path);
+  // Build the queue from the list the song was picked from, in the order it
+  // is arranged on screen (sort order included). The queue view keeps the
+  // queue it is showing.
+  const paths = homeView === 'recommendations' ? queueVisibleTracks.map(item => item.path) : sourceTrackPaths();
+  if (!queueRow || !playbackPaths?.length) setPlaybackPaths(paths, track.path);
+  renderQueue();
+  playTrack(Number(row.dataset.index), true, queuedOneOff);
+}
+function handleQueueDrop(row) {
+  if (!row || !row.__track) return;
+  const track = row.__track;
+  if (homeView === 'queue') {
+    const currentPath = tracks[currentIndex]?.path;
+    if (draggedPath === currentPath) return;
+    // Use the full queue order, not just the rows currently rendered, so a
+    // drag near the top never drops the unseen rest of the queue.
+    const visible = queueMatches.map(item => item.track.path);
+    const from = visible.indexOf(draggedPath);
+    const to = visible.indexOf(track.path);
+    if (from < 0 || to < 0 || from === to) return;
+    visible.splice(to, 0, visible.splice(from, 1)[0]);
+    const sequence = (playbackPaths || tracks.map(item => item.path)).filter(path => trackForPath(path));
+    const anchor = playbackAnchorIndex(sequence);
+    if (anchor >= 0) {
+      playbackPaths = [...new Set([...sequence.slice(0, anchor + 1), ...visible.filter(path => path !== currentPath)])];
+    } else {
+      playbackPaths = visible;
+    }
+    playNextPaths = [];
+    renderQueue(); updateQueueStatus();
+    suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
+    return;
+  }
+  if (homeView === 'playlist') {
+    const target = playlists.find(item => item.id === selectedPlaylistId);
+    if (!target) return;
+    const from = target.tracks.indexOf(draggedPath);
+    const to = target.tracks.indexOf(track.path);
+    if (from < 0 || to < 0 || from === to) return;
+    target.tracks.splice(from, 1); target.tracks.splice(to, 0, draggedPath);
+    savePlaylists(); renderPlaylists();
+    if (playbackSource?.type === 'playlist' && playbackSource.id === target.id) {
+      const resumePath = playbackResumePath;
+      const resumeActive = playbackResumeActive;
+      setPlaybackPaths(target.tracks);
+      playbackResumePath = resumePath;
+      playbackResumeActive = resumeActive;
+    }
+    renderQueue();
+    showToast(`Moved in ${target.name}`, 1200);
+    suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
+    return;
+  }
+  const from = draggedIndex, to = Number(row.dataset.index);
+  if (from < 0 || from === to) return;
+  const [moved] = tracks.splice(from, 1); tracks.splice(to, 0, moved);
+  if (currentIndex === from) currentIndex = to;
+  else if (from < currentIndex && to >= currentIndex) currentIndex--;
+  else if (from > currentIndex && to <= currentIndex) currentIndex++;
+  saveTrackOrder(); renderQueue(); updateFavorite();
+  suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
+}
+ui.queueList.addEventListener('click', event => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  const row = target.closest('.queue-item');
+  if (!row || !ui.queueList.contains(row)) return;
+  const track = row.__track;
+  if (!track) return;
+  if (target.closest('.queue-favorite')) {
+    favorites.has(track.path) ? favorites.delete(track.path) : favorites.add(track.path);
+    localStorage.setItem('favorites', JSON.stringify([...favorites]));
+    updatePlaybackHeader(); renderPlaylists(); renderQueue(); updateFavorite();
+    return;
+  }
+  if (target.closest('.queue-add')) { addTrackToPlaylist(track.path); return; }
+  if (target.closest('.queue-play')) { playFromQueueRow(row); return; }
+  if (target.closest('.queue-select')) { showPlayer(); playFromQueueRow(row); }
+});
+ui.queueList.addEventListener('dragstart', event => {
+  const row = event.target instanceof Element ? event.target.closest('.queue-item') : null;
+  if (!row || !row.__track) return;
+  if (row.dataset.swipeLock === '1') { event.preventDefault(); return; }
+  draggedRow = row; draggedIndex = Number(row.dataset.index); draggedPath = row.dataset.path;
+  if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.dataset.path); }
+  row.classList.add('dragging');
+});
+ui.queueList.addEventListener('dragend', () => {
+  if (draggedRow) draggedRow.classList.remove('dragging');
+  draggedRow = null; draggedIndex = -1; draggedPath = '';
+});
+ui.queueList.addEventListener('dragover', event => {
+  const row = event.target instanceof Element ? event.target.closest('.queue-item') : null;
+  if (!row) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  row.classList.add('drag-over');
+});
+ui.queueList.addEventListener('dragleave', event => {
+  const row = event.target instanceof Element ? event.target.closest('.queue-item') : null;
+  if (!row) return;
+  if (event.relatedTarget instanceof Node && row.contains(event.relatedTarget)) return;
+  row.classList.remove('drag-over');
+});
+ui.queueList.addEventListener('drop', event => {
+  const row = event.target instanceof Element ? event.target.closest('.queue-item') : null;
+  if (!row) return;
+  event.preventDefault();
+  row.classList.remove('drag-over');
+  handleQueueDrop(row);
+  if (draggedRow) draggedRow.classList.remove('dragging');
+  draggedRow = null; draggedIndex = -1; draggedPath = '';
+});
+function queueRowFragment(start, end) {
+  const fragment = document.createDocumentFragment();
+  for (let position = start; position < end; position++) fragment.append(buildQueueRow(queueMatches[position]));
+  return fragment;
+}
+function appendQueueBatch() {
+  if (queueRendered >= queueMatches.length) return false;
+  const start = queueRendered;
+  const end = Math.min(queueMatches.length, start + QUEUE_BATCH_SIZE);
+  queueRendered = end;
+  ui.queueList.append(queueRowFragment(start, end));
+  return queueRendered < queueMatches.length;
+}
+function loadMoreQueueIfNeeded() {
+  if (queueRendered >= queueMatches.length) return;
+  const list = ui.queueList;
+  if (list.scrollHeight - list.scrollTop - list.clientHeight > 600) return;
+  appendQueueBatch();
+}
+ui.queueList.addEventListener('scroll', loadMoreQueueIfNeeded, { passive: true });
 function renderQueue(force = false) {
   // Nothing to draw while the player screen, Home or Settings is open. The
   // list is brought up to date the moment its screen is shown again.
@@ -1428,143 +1663,43 @@ function renderQueue(force = false) {
   const viewKey = `${homeView}:${playlist?.id || ''}`;
   const dependsOnCurrent = queueView || homeView === 'recommendations';
   const signature = [viewKey, ui.searchInput.value, sortMode, shuffle ? 1 : 0, dependsOnCurrent ? currentIndex : '', searchIndexing ? 1 : 0, recommendationIndexing ? 1 : 0, tracks.length, matches.map(item => `${item.index}:${item.track.path}`).join('\n')].join('\u0001');
-  if (signature === queueSignature && ui.queueList.childElementCount === (matches.length || 1)) {
+  if (signature === queueSignature) {
     syncQueueRowState();
     updateQueueStatus();
     return;
   }
   queueSignature = signature;
+  queueMatches = matches;
+  queueVisibleTracks = visibleTracks;
+  queueRendered = 0;
   const sameView = viewKey === queueViewKey;
   queueViewKey = viewKey;
   queueArtworkObserver.disconnect();
-  const rows = document.createDocumentFragment();
-  let shown = 0;
-  matches.forEach(({ track, index }) => {
-    shown++;
-    const row = document.createElement('div');
-    row.className = 'queue-item' + (index === currentIndex ? ' current' : '') + (playNextPaths.includes(track.path) ? ' queued-next' : '');
-    const canReorder = queueView ? track.path !== tracks[currentIndex]?.path : (homeView === 'all' || homeView === 'playlist') && !shuffle && sortMode === 'manual';
-    row.draggable = canReorder; row.dataset.index = String(index); row.dataset.path = track.path; row.__track = track; row.title = row.draggable ? (queueView ? 'Drag to move in the queue' : 'Drag to reorder') : '';
-    row.dataset.canRemove = playNextPaths.includes(track.path) || homeView === 'playlist' || (homeView === 'queue' && track.path !== tracks[currentIndex]?.path) ? '1' : '0';
-    const swipeNextHint = document.createElement('span');
-    swipeNextHint.className = 'queue-swipe-hint next'; swipeNextHint.setAttribute('aria-hidden', 'true');
-    swipeNextHint.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M13.27 4.2a.75.75 0 0 0-1.04 1.1l6.25 5.95H3.75a.75.75 0 0 0 0 1.5h14.73l-6.25 5.95a.75.75 0 0 0 1.04 1.1l7.42-7.08a1 1 0 0 0 0-1.44L13.27 4.2Z"/></svg>';
-    const swipeRemoveHint = document.createElement('span');
-    swipeRemoveHint.className = 'queue-swipe-hint remove'; swipeRemoveHint.setAttribute('aria-hidden', 'true');
-    swipeRemoveHint.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="m4.4 4.55.07-.08a.75.75 0 0 1 .98-.07l.08.07L12 10.94l6.47-6.47a.75.75 0 1 1 1.06 1.06L13.06 12l6.47 6.47c.27.27.3.68.07.98l-.07.08a.75.75 0 0 1-.98.07l-.08-.07L12 13.06l-6.47 6.47a.75.75 0 0 1-1.06-1.06L10.94 12 4.47 5.53a.75.75 0 0 1-.07-.98l.07-.08-.07.08Z"/></svg>';
-    const rowContent = document.createElement('div'); rowContent.className = 'queue-item-content';
-    const indexCell = document.createElement('span'); indexCell.className = 'queue-index-cell';
-    const artwork = document.createElement('span'); artwork.className = 'queue-artwork'; artwork.setAttribute('aria-hidden', 'true');
-    const fallback = document.createElement('span'); fallback.className = 'queue-artwork-fallback'; fallback.textContent = String.fromCharCode(9835); artwork.append(fallback);
-    if (track.artwork) paintQueueArtwork(artwork, track);
-    else if (!track.artworkLoaded) { artwork.__musicTrack = track; queueArtworkObserver.observe(artwork); }
-    if (index === currentIndex && !audio.paused) {
-      const playing = document.createElement('span'); playing.className = 'queue-artwork-playing'; playing.setAttribute('aria-label', 'Now playing');
-      playing.innerHTML = QUEUE_PLAYING_ICON;
-      artwork.append(playing);
-    }
-    const favorite = document.createElement('button'); favorite.type = 'button'; favorite.className = 'queue-favorite' + (favorites.has(track.path) ? ' active' : ''); favorite.title = favorites.has(track.path) ? 'Remove from favorites' : 'Add to favorites'; favorite.setAttribute('aria-label', favorite.title); favorite.setAttribute('aria-pressed', String(favorites.has(track.path)));
-    favorite.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg>';
-    indexCell.append(artwork);
-    favorite.addEventListener('click', () => { favorites.has(track.path) ? favorites.delete(track.path) : favorites.add(track.path); localStorage.setItem('favorites', JSON.stringify([...favorites])); updatePlaybackHeader(); renderPlaylists(); renderQueue(); updateFavorite(); });
-    const play = document.createElement('button'); play.type = 'button'; play.className = 'queue-select'; play.setAttribute('aria-label', `Play ${track.title || track.filename}`);
-    const copy = document.createElement('span'); copy.className = 'queue-track';
-    const title = document.createElement('strong'); title.textContent = track.title || track.filename.replace(/\.[^.]+$/, '');
-    const artist = document.createElement('span'); artist.textContent = track.artist || 'Tap to play';
-    copy.append(title, artist);
-    play.append(copy);
-    const action = document.createElement('button'); action.type = 'button'; action.className = 'queue-add';
-    action.textContent = '+';
-    action.title = 'Add to playlist';
-    action.setAttribute('aria-label', `${action.title}: ${track.title || track.filename}`);
-    action.addEventListener('click', () => addTrackToPlaylist(track.path));
-    const playButton = document.createElement('button'); playButton.type = 'button'; playButton.className = 'queue-play'; playButton.title = 'Play'; playButton.setAttribute('aria-label', `Play ${track.title || track.filename}`);
-    playButton.innerHTML = index === currentIndex && !audio.paused ? QUEUE_PAUSE_ICON : QUEUE_PLAY_ICON;
-    indexCell.append(playButton);
-    rowContent.append(indexCell, play);
-    // Rows are arranged by dragging; playlists and the queue keep no add/remove controls.
-    if (homeView !== 'playlist' && !queueView) rowContent.append(action);
-    rowContent.append(favorite);
-    const playFromList = () => {
-      if (suppressRowClick) { suppressRowClick = false; return; }
-      const queueRow = homeView === 'queue';
-      if (!queueRow) playbackSource = playlist ? { type: 'playlist', id: playlist.id } : homeView === 'favorites' ? { type: 'favorites' } : homeView === 'recommendations' ? { type: 'recommendations' } : { type: 'all' };
-      const queuedOneOff = queueRow && playNextPaths.includes(track.path);
-      if (queueRow) playNextPaths = playNextPaths.filter(path => path !== track.path);
-      // Build the queue from the list the song was picked from, in the order it
-      // is arranged on screen (sort order included). The queue view keeps the
-      // queue it is showing.
-      const paths = homeView === 'recommendations' ? visibleTracks.map(item => item.path) : sourceTrackPaths();
-      if (!queueRow || !playbackPaths?.length) setPlaybackPaths(paths, track.path);
-      renderQueue(); playTrack(Number(row.dataset.index), true, queuedOneOff);
-    };
-    play.addEventListener('click', () => { showPlayer(); playFromList(); });
-    playButton.addEventListener('click', playFromList);
-    row.addEventListener('dragstart', event => { if (row.dataset.swipeLock === '1') { event.preventDefault(); return; } draggedIndex = index; draggedPath = track.path; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', track.path); row.classList.add('dragging'); });
-    row.addEventListener('dragend', () => { draggedIndex = -1; draggedPath = ''; row.classList.remove('dragging'); });
-    row.addEventListener('dragover', event => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; row.classList.add('drag-over'); });
-    row.addEventListener('dragleave', () => row.classList.remove('drag-over'));
-    row.addEventListener('drop', event => {
-      event.preventDefault(); row.classList.remove('drag-over');
-      if (homeView === 'queue') {
-        const currentPath = tracks[currentIndex]?.path;
-        if (draggedPath === currentPath) return;
-        const visible = [...ui.queueList.querySelectorAll('.queue-item')].map(item => item.dataset.path);
-        const from = visible.indexOf(draggedPath);
-        const to = visible.indexOf(track.path);
-        if (from < 0 || to < 0 || from === to) return;
-        visible.splice(to, 0, visible.splice(from, 1)[0]);
-        const sequence = (playbackPaths || tracks.map(item => item.path)).filter(path => tracks.some(item => item.path === path));
-        const anchor = playbackAnchorIndex(sequence);
-        if (anchor >= 0) {
-          playbackPaths = [...new Set([...sequence.slice(0, anchor + 1), ...visible.filter(path => path !== currentPath)])];
-        } else {
-          playbackPaths = visible;
-        }
-        playNextPaths = [];
-        renderQueue(); updateQueueStatus();
-        suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
-        return;
-      }
-      if (homeView === 'playlist') {
-        const target = playlists.find(item => item.id === selectedPlaylistId);
-        if (!target) return;
-        const from = target.tracks.indexOf(draggedPath);
-        const to = target.tracks.indexOf(track.path);
-        if (from < 0 || to < 0 || from === to) return;
-        target.tracks.splice(from, 1); target.tracks.splice(to, 0, draggedPath);
-        savePlaylists(); renderPlaylists();
-        if (playbackSource?.type === 'playlist' && playbackSource.id === target.id) {
-          const resumePath = playbackResumePath;
-          const resumeActive = playbackResumeActive;
-          setPlaybackPaths(target.tracks);
-          playbackResumePath = resumePath;
-          playbackResumeActive = resumeActive;
-        }
-        renderQueue();
-        showToast(`Moved in ${target.name}`, 1200);
-        suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
-        return;
-      }
-      const from = draggedIndex, to = Number(row.dataset.index);
-      if (from < 0 || from === to) return;
-      const [moved] = tracks.splice(from, 1); tracks.splice(to, 0, moved);
-      if (currentIndex === from) currentIndex = to;
-      else if (from < currentIndex && to >= currentIndex) currentIndex--;
-      else if (from > currentIndex && to <= currentIndex) currentIndex++;
-      saveTrackOrder(); renderQueue(); updateFavorite();
-      suppressRowClick = true; setTimeout(() => { suppressRowClick = false; }, 500);
-    });
-    row.append(swipeNextHint, swipeRemoveHint, rowContent);
-    rows.append(row);
-  });
-  if (!shown) { const empty = document.createElement('div'); empty.className = 'queue-empty'; empty.textContent = queueView ? 'Nothing in the queue. Hover a song and swipe right to play it next.' : homeView === 'search' && !queryClauses.length ? 'Search by song, artist, album, or genre' : homeView === 'search' && searchIndexing ? 'Checking song details…' : homeView === 'recommendations' && recommendationIndexing ? 'Learning your music taste…' : queryClauses.length ? 'No matching songs' : homeView === 'favorites' ? 'Your favorite songs will appear here' : homeView === 'recommendations' ? 'Play and favorite songs to personalize your recommendations.' : !tracks.length ? 'No songs on HomeTunes yet' : playlist ? 'This playlist is empty. Add songs from All Songs.' : 'No songs on HomeTunes yet'; rows.append(empty); }
-  // One swap, so the list is never seen half built.
-  ui.queueList.replaceChildren(rows);
+  if (!matches.length) {
+    const empty = document.createElement('div');
+    empty.className = 'queue-empty';
+    empty.textContent = queueView ? 'Nothing in the queue. Swipe right on a song to play it next.' : homeView === 'search' && !queryClauses.length ? 'Search by song, artist, album, or genre' : homeView === 'search' && searchIndexing ? 'Checking song details…' : homeView === 'recommendations' && recommendationIndexing ? 'Learning your music taste…' : queryClauses.length ? 'No matching songs' : homeView === 'favorites' ? 'Your favorite songs will appear here' : homeView === 'recommendations' ? 'Play and favorite songs to personalize your recommendations.' : !tracks.length ? 'No songs on HomeTunes yet' : playlist ? 'This playlist is empty. Add songs from All Songs.' : 'No songs on HomeTunes yet';
+    ui.queueList.replaceChildren(empty);
+  } else {
+    const initial = Math.min(matches.length, QUEUE_BATCH_SIZE);
+    queueRendered = initial;
+    ui.queueList.replaceChildren(queueRowFragment(0, initial));
+  }
   updateQueueStatus();
   if (!sameView) ui.queueList.scrollTop = 0;
-  else if (previousScrollTop && ui.queueList.scrollTop !== previousScrollTop) ui.queueList.scrollTop = previousScrollTop;
+  else if (previousScrollTop && ui.queueList.scrollTop !== previousScrollTop) {
+    const maxTop = Math.max(0, ui.queueList.scrollHeight - ui.queueList.clientHeight);
+    ui.queueList.scrollTop = Math.min(previousScrollTop, maxTop);
+  }
+  if (queueMatches.length > queueRendered) {
+    // A tall window can already show the end of the first batch; keep loading
+    // batches after layout until the list is scrollable or complete.
+    requestAnimationFrame(() => {
+      while (queueRendered < queueMatches.length && ui.queueList.scrollHeight <= ui.queueList.clientHeight + 1) appendQueueBatch();
+    });
+  }
 }
+
 // Everything that plays after the current song, in order: manually queued
 // songs first, then the rest of the active list (wrapping for repeat-all).
 function upcomingQueuePaths() {
@@ -2046,14 +2181,25 @@ function removeTrackFromQueue(path, fromQueueView = homeView === 'queue', row = 
     // library order. Materialise it so a removed song does not reappear.
     const sequence = playbackPaths?.length ? playbackPaths : tracks.map(track => track.path);
     playbackPaths = sequence.filter(item => item !== path);
+    const matchIndex = queueMatches.findIndex(item => item.track.path === path);
+    if (matchIndex >= 0) {
+      queueMatches.splice(matchIndex, 1);
+      if (matchIndex < queueRendered) queueRendered = Math.max(0, queueRendered - 1);
+    }
   }
   if (row) {
     row.classList.remove('queued-next');
     row.dataset.canRemove = fromQueueView || playNextPaths.includes(path) ? '1' : '0';
   }
   updateQueueStatus();
-  if (fromQueueView && row?.isConnected) row.remove();
-  if (fromQueueView && !ui.queueList.querySelector('.queue-item')) renderQueue();
+  if (fromQueueView) {
+    if (row?.isConnected) row.remove();
+    // The mini queue can remove a song while the main queue is open behind it.
+    const mainRow = [...ui.queueList.querySelectorAll('.queue-item')].find(item => item.dataset.path === path);
+    if (mainRow) mainRow.remove();
+    if (!ui.queueList.querySelector('.queue-item')) renderQueue();
+    else while (queueRendered < queueMatches.length && ui.queueList.scrollHeight <= ui.queueList.clientHeight + 1) appendQueueBatch();
+  }
   showToast('Removed from queue', 1400);
 }
 function collapseQueueRow(row, done) {

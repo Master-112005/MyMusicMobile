@@ -29,5 +29,9 @@ public class MainActivity extends BridgeActivity {
         settings.setDomStorageEnabled(true);
         settings.setLoadsImagesAutomatically(true);
         settings.setBlockNetworkImage(false);
+        // The app is served from https://localhost while HomeTunes streams
+        // plain HTTP audio and cover art on the LAN/Tailscale address, so the
+        // WebView must allow mixed content for those direct media URLs.
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
     }
 }

@@ -58,10 +58,10 @@
   }
 
   const songIndex = new Map();
+  // Direct media URLs (server URL + song id + public media key) per song id.
+  // The browser's media/image cache does the rest; nothing is downloaded into
+  // JavaScript as base64, so switching tracks starts playing immediately.
   const coverUrls = new Map();
-  const coverInflight = new Map();
-  const streamUrls = new Map();
-  const streamInflight = new Map();
 
   // ------------------------------------------------------------ storage
 
@@ -112,6 +112,16 @@
     return key ? { Authorization: `Bearer ${key}` } : {};
   }
 
+  // `<audio>` and `<img>` cannot set an Authorization header, so media URLs
+  // carry the key as `?key=` (accepted only by /stream and /cover on the
+  // server). The server also sends CORS headers so the webview can consume
+  // the media directly with Range/streaming support.
+  function mediaUrl(path) {
+    if (!connection || !connection.key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
+    const separator = path.includes('?') ? '&' : '?';
+    return `${connection.serverUrl}/api/v1${path}${separator}key=${encodeURIComponent(connection.key)}`;
+  }
+
   function nativeHttp() {
     const cap = window.Capacitor;
     if (!cap || typeof cap.isNativePlatform !== 'function' || !cap.isNativePlatform()) return null;
@@ -135,14 +145,6 @@
       return new Core.HomeTunesError('timeout', 'HomeTunes took too long to answer. Check that the PC is awake and the server is running.', 0);
     }
     return new Core.HomeTunesError('network', 'Could not reach HomeTunes. Check that the PC is awake and on the same Wi-Fi or Tailscale network.', 0);
-  }
-
-  function base64ToBlob(base64, type) {
-    const clean = String(base64 || '').replace(/\s+/g, '');
-    const binary = atob(clean);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-    return new Blob([bytes], { type: type || 'application/octet-stream' });
   }
 
   async function nativeRequest(url, { method = 'GET', headers = {}, body, responseType = 'json', timeout = 12000 } = {}) {
@@ -242,60 +244,6 @@
     }
   }
 
-  async function authorizedFetch(path, { key = connection && connection.key, timeout = 0 } = {}) {
-    if (!connection || !key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
-    const controller = new AbortController();
-    const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : 0;
-    try {
-      return await fetch(`${connection.serverUrl}/api/v1${path}`, {
-        headers: { ...authHeaders(key), Accept: '*/*' },
-        signal: controller.signal,
-        cache: 'no-store'
-      });
-    } catch (error) {
-      if (error && error.name === 'AbortError') throw new Core.HomeTunesError('timeout', 'HomeTunes took too long to answer.', 0);
-      throw new Core.HomeTunesError('network', 'Could not reach HomeTunes. Check your connection and try again.', 0);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-  }
-
-  /**
-   * Downloads an authenticated binary response (cover or song) into a Blob.
-   *
-   * In a browser, fetch() carries the Bearer header and hands the result to
-   * <audio>/<img> as a blob: URL. In the Android shell the Capacitor fetch
-   * shim decodes non-JSON bodies as text, which would corrupt audio and
-   * images, so the native CapacitorHttp plugin is asked for base64 instead and
-   * the bytes are rebuilt here before becoming a blob: URL.
-   */
-  async function fetchBlob(path, { timeout = 0, key = connection && connection.key } = {}) {
-    if (!connection || !key) throw new Core.HomeTunesError('unauthorized', 'This phone is not paired with HomeTunes.', 401);
-    const url = `${connection.serverUrl}/api/v1${path}`;
-    const headers = { ...authHeaders(key), Accept: '*/*' };
-    if (nativeHttp()) {
-      const response = await nativeRequest(url, { method: 'GET', headers, responseType: 'blob', timeout });
-      const status = Number(response && response.status) || 0;
-      if (status < 200 || status >= 300) {
-        throw Core.parseErrorBody(status, errorText(response && response.data), headerValue(response && response.headers, 'retry-after'));
-      }
-      const contentType = headerValue(response && response.headers, 'content-type') || 'application/octet-stream';
-      if (typeof response.data !== 'string' || !response.data) return new Blob([], { type: contentType });
-      try {
-        return base64ToBlob(response.data, contentType);
-      } catch {
-        throw new Core.HomeTunesError('bad_response', 'HomeTunes sent a file this phone could not read.');
-      }
-    }
-    const response = await authorizedFetch(path, { key, timeout });
-    if (!response.ok) {
-      let text = '';
-      try { text = await response.text(); } catch {}
-      throw Core.parseErrorBody(response.status, text, response.headers.get('Retry-After'));
-    }
-    return response.blob();
-  }
-
   // ------------------------------------------------------------ library
 
   function trackFromSong(song, existing = null) {
@@ -375,63 +323,30 @@
     const song = songIndex.get(String(songId));
     const fallbackDuration = song && Number(song.duration_ms) > 0 ? Number(song.duration_ms) / 1000 : undefined;
     if (!song || !song.has_cover) return Promise.resolve({ artwork: '', duration: fallbackDuration });
-    const cached = coverUrls.get(song.id);
-    if (cached) return Promise.resolve({ artwork: cached, duration: fallbackDuration });
-    if (coverInflight.has(song.id)) return coverInflight.get(song.id);
-    const task = (async () => {
-      try {
-        const blob = await fetchBlob(`/songs/${encodeURIComponent(song.id)}/cover`, { timeout: 15000 });
-        if (!blob.size) return { artwork: '', duration: fallbackDuration };
-        const url = URL.createObjectURL(blob);
-        coverUrls.set(song.id, url);
-        while (coverUrls.size > 260) {
-          const [oldId, oldUrl] = coverUrls.entries().next().value;
-          coverUrls.delete(oldId);
-          URL.revokeObjectURL(oldUrl);
-        }
-        return { artwork: url, duration: fallbackDuration };
-      } catch (error) {
-        if (error && error.status === 404) return { artwork: '', duration: fallbackDuration };
-        if (error && error.code === 'unauthorized') onAuthLost();
-        throw error;
+    if (!connection || !connection.key) return Promise.resolve({ artwork: '', duration: fallbackDuration });
+    let url = coverUrls.get(song.id);
+    if (!url) {
+      url = mediaUrl(`/songs/${encodeURIComponent(song.id)}/cover`);
+      coverUrls.set(song.id, url);
+      while (coverUrls.size > 600) {
+        const [oldId] = coverUrls.entries().next().value;
+        coverUrls.delete(oldId);
       }
-    })().finally(() => coverInflight.delete(song.id));
-    coverInflight.set(song.id, task);
-    return task;
+    }
+    return Promise.resolve({ artwork: url, duration: fallbackDuration });
   }
 
   function getStreamUrl(songId) {
     const id = String(songId);
-    if (streamUrls.has(id)) return Promise.resolve(streamUrls.get(id));
-    if (streamInflight.has(id)) return streamInflight.get(id);
-    const task = (async () => {
-      try {
-        const blob = await fetchBlob(`/songs/${encodeURIComponent(id)}/stream`, { timeout: 120000 });
-        if (!blob.size) throw new Core.HomeTunesError('empty_stream', 'HomeTunes sent an empty audio file.');
-        const url = URL.createObjectURL(blob);
-        streamUrls.set(id, url);
-        while (streamUrls.size > 4) {
-          const [oldId, oldUrl] = streamUrls.entries().next().value;
-          streamUrls.delete(oldId);
-          URL.revokeObjectURL(oldUrl);
-        }
-        return url;
-      } catch (error) {
-        if (error && error.code === 'unauthorized') onAuthLost();
-        throw error;
-      }
-    })().finally(() => streamInflight.delete(id));
-    streamInflight.set(id, task);
-    return task;
+    // A plain progressive HTTP URL lets <audio> start after the first few
+    // kilobytes and seek with Range requests. The old blob path downloaded
+    // and base64-decoded the entire song before playback could begin, which
+    // made Next/Previous feel frozen on the phone.
+    return Promise.resolve(mediaUrl(`/songs/${encodeURIComponent(id)}/stream`));
   }
 
   function clearMediaCaches() {
-    for (const url of coverUrls.values()) URL.revokeObjectURL(url);
-    for (const url of streamUrls.values()) URL.revokeObjectURL(url);
     coverUrls.clear();
-    streamUrls.clear();
-    coverInflight.clear();
-    streamInflight.clear();
     songIndex.clear();
   }
 
@@ -967,8 +882,6 @@
   window.HomeTunes = {
     ready,
     version: APP_VERSION,
-    // Exposed for tests and for the native shell.
-    _fetchBlob: fetchBlob,
     isConnected: () => connected,
     getServerUrl: () => (connection ? connection.serverUrl : ''),
     getConnection: () => (connection ? { ...connection } : null),

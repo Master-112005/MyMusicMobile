@@ -16,10 +16,17 @@ switcher were removed, because this app is a music player only.
 1. Start HomeTunes on the PC. It shows a 6-digit pairing code and a QR code.
 2. Open MyMusic on the phone. Either scan the QR code (`hometunes://pair?...`
    opens the app) or type the address and code shown in HomeTunes.
-3. The app calls `POST /api/v1/pair`, stores the returned key, and every later
-   request sends `Authorization: Bearer <key>`.
-4. Audio and covers are fetched with that key, turned into `blob:` URLs, and
-   handed to `<audio>` / `<img>`. Nothing is written to the phone's storage.
+3. The app calls `POST /api/v1/pair` and stores the returned key. JSON requests
+   send `Authorization: Bearer <key>` through the native HTTP bridge.
+4. Audio and covers use direct media URLs with the key as `?key=<key>` so
+   `<audio>` and cover images stream progressively (with HTTP Range seeking)
+   instead of downloading the whole file into JavaScript first. Nothing is
+   written to the phone's storage.
+
+> The direct media URLs require the updated HomeTunes server: `/stream` and
+> `/cover` accept `?key=` and send CORS headers (preflight `OPTIONS` is
+> answered with `204`). Rebuild or replace `HomeTunes.exe` from
+> `MyMusicMobileServer` when updating the phone app.
 
 The connection lives in `localStorage` (`mymusic.connection.v1`), together with
 favorites, playlists, volume and the last played song, so a restart resumes the
@@ -34,8 +41,8 @@ same library and the same paused track.
 | `DELETE /api/v1/pair` | Forget this phone (Settings → Disconnect) |
 | `GET /api/v1/songs` | Library sync |
 | `GET /api/v1/search?q=` | Server-side search |
-| `GET /api/v1/songs/{id}/cover` | Cover art |
-| `GET /api/v1/songs/{id}/stream` | Audio |
+| `GET /api/v1/songs/{id}/cover?key=` | Cover art (direct `<img>` URL) |
+| `GET /api/v1/songs/{id}/stream?key=` | Audio (progressive/range stream) |
 
 Server song ids are used everywhere (favorites, playlists, resume state), so
 renaming a file on the PC does not break the phone's saved data.
@@ -55,10 +62,12 @@ plain-HTTP API reachable:
   of the WebView's network stack (no CORS, no mixed-content block) and also
   gives real connect/read timeouts.
 
-Because the Capacitor fetch shim decodes non-JSON bodies as text, binary
-downloads (audio, covers) go through the native plugin with
-`responseType: 'blob'` and are rebuilt from base64 in `app.js`. The browser
-build uses a normal authenticated `fetch().blob()`.
+JSON calls use `CapacitorHttp` on Android (no CORS, no mixed-content block,
+and real timeouts). Audio and cover images bypass JavaScript fetching
+completely: their URLs carry `?key=` on the stream/cover routes, and the server
+adds the CORS headers required by the WebView's `<audio crossOrigin>` and cover
+color sampler. The browser build works the same way against a HomeTunes server
+running the media-key update.
 
 ## Run it in a browser
 
