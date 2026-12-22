@@ -47,7 +47,7 @@
   let pairingAllowBack = false;
   let pairCooldownTimer = 0;
   let pairCooldownLeft = 0;
-  let pendingUpdateUrl = '';
+  let pendingUpdate = null;
   let readyResolved = false;
   let readyResolve;
   const ready = new Promise((resolve) => { readyResolve = resolve; });
@@ -662,15 +662,112 @@
 
   // ------------------------------------------------------------ about / updates
 
+  function setUpdateProgress(visible, percent = 0, indeterminate = false) {
+    if (!ui.updateProgress || !ui.updateProgressFill) return;
+    ui.updateProgress.hidden = !visible;
+    ui.updateProgress.classList.toggle('indeterminate', Boolean(visible && indeterminate));
+    if (!visible) {
+      ui.updateProgressFill.style.width = '0%';
+      ui.updateProgress.removeAttribute('aria-valuenow');
+      return;
+    }
+    if (indeterminate) {
+      ui.updateProgressFill.style.width = '';
+      ui.updateProgress.removeAttribute('aria-valuenow');
+      return;
+    }
+    const value = Math.max(0, Math.min(100, Number(percent) || 0));
+    ui.updateProgressFill.style.width = `${value}%`;
+    ui.updateProgress.setAttribute('aria-valuenow', String(Math.round(value)));
+  }
+
+  function setUpdateDownloadStatus(percent) {
+    const value = Math.max(0, Math.min(100, Number(percent) || 0));
+    ui.updateStatus.textContent = value >= 100
+      ? 'Downloaded. Opening the installer\u2026'
+      : `Downloading update\u2026 ${Math.round(value)}%`;
+  }
+
+  // Android builds download the APK inside the app and open the system
+  // installer (MusicUpdater plugin). Opening a browser is only used by the web
+  // preview or when a release has no APK attached.
+  async function installUpdate(release) {
+    if (!release) return;
+    if (!release.apkUrl) {
+      if (release.pageUrl) window.open(release.pageUrl, '_blank', 'noopener');
+      return;
+    }
+    const cap = window.Capacitor;
+    const updater = cap && cap.Plugins && cap.Plugins.MusicUpdater;
+    if (!updater || typeof updater.installUpdate !== 'function') {
+      setUpdateProgress(false);
+      const anchor = document.createElement('a');
+      anchor.href = release.apkUrl;
+      anchor.download = release.apkName || '';
+      anchor.rel = 'noopener noreferrer';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      ui.updateStatus.textContent = 'Download opened in your browser.';
+      return;
+    }
+
+    ui.checkUpdateButton.disabled = true;
+    ui.checkUpdateButton.textContent = 'Downloading\u2026';
+    ui.updateStatus.textContent = 'Downloading update\u2026';
+    setUpdateProgress(true, 0, true);
+    let listener = null;
+    try {
+      if (typeof updater.addListener === 'function') {
+        listener = await updater.addListener('updateProgress', (event) => {
+          const percent = Math.max(0, Math.min(100, Number(event && event.percent) || 0));
+          setUpdateProgress(true, percent, false);
+          setUpdateDownloadStatus(percent);
+        });
+      }
+      const result = await updater.installUpdate({ url: release.apkUrl, name: release.apkName || '' });
+      if (result && result.needsPermission) {
+        setUpdateProgress(false);
+        ui.updateStatus.textContent = 'Allow installs from MyMusic in the settings screen, then tap Download update again.';
+        ui.checkUpdateButton.textContent = 'Download update';
+        return;
+      }
+      if (result && result.blocked) {
+        setUpdateProgress(false);
+        ui.updateStatus.textContent = result.error || 'Android blocked this update.';
+        ui.checkUpdateButton.textContent = 'Download update';
+        return;
+      }
+      if (result && result.started === false) {
+        setUpdateProgress(false);
+        ui.updateStatus.textContent = result.error || 'The installer did not start.';
+        ui.checkUpdateButton.textContent = 'Try again';
+        return;
+      }
+      setUpdateProgress(true, 100, false);
+      ui.updateStatus.textContent = 'Downloaded. Confirm the install prompt.';
+      ui.checkUpdateButton.textContent = 'Download update';
+    } catch {
+      // Stay in the app: a failed download should not launch a browser.
+      setUpdateProgress(false);
+      ui.updateStatus.textContent = 'Update download failed. Check your connection and try again.';
+      ui.checkUpdateButton.textContent = 'Retry download';
+    } finally {
+      try { if (listener && typeof listener.remove === 'function') await listener.remove(); } catch {}
+      ui.checkUpdateButton.disabled = false;
+    }
+  }
+
   async function checkForUpdates() {
     if (!ui.checkUpdateButton || !ui.updateStatus) return;
-    if (pendingUpdateUrl) {
-      window.open(pendingUpdateUrl, '_blank', 'noopener');
+    if (pendingUpdate) {
+      await installUpdate(pendingUpdate);
       return;
     }
     ui.checkUpdateButton.disabled = true;
     ui.checkUpdateButton.textContent = 'Checking\u2026';
-    if (ui.updateStatus) ui.updateStatus.textContent = 'Checking for updates\u2026';
+    ui.updateStatus.textContent = 'Checking for updates\u2026';
+    setUpdateProgress(false);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 9000);
     try {
@@ -684,12 +781,17 @@
         ui.checkUpdateButton.textContent = 'Check for updates';
         return;
       }
-      const apk = Array.isArray(release.assets) ? release.assets.find((asset) => /\.apk$/i.test(asset.name || '')) : null;
-      const url = apk?.browser_download_url || release.html_url || '';
-      if (!url) throw new Error('No download');
-      pendingUpdateUrl = url;
+      const apk = Array.isArray(release.assets) ? release.assets.find((asset) => /\.apk$/i.test(asset.name || '') && asset.browser_download_url) : null;
+      const pageUrl = release.html_url || '';
+      if (!apk && !pageUrl) throw new Error('No download');
+      pendingUpdate = {
+        version: latest,
+        apkUrl: apk ? apk.browser_download_url : '',
+        apkName: apk && apk.name ? apk.name : `MyMusic-${latest}.apk`,
+        pageUrl
+      };
       ui.updateStatus.textContent = `v${latest} is available.`;
-      ui.checkUpdateButton.textContent = 'Download update';
+      ui.checkUpdateButton.textContent = apk ? 'Download update' : 'View release';
     } catch {
       ui.updateStatus.textContent = "Couldn't check for updates. Check your connection and try again.";
       ui.checkUpdateButton.textContent = 'Try again';

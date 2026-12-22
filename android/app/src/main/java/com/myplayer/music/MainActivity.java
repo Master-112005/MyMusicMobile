@@ -12,6 +12,9 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // Register before super.onCreate(): the plugin has to be part of the
+        // bridge the activity builds during startup.
+        registerPlugin(MusicUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
 
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;

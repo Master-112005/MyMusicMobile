@@ -103,6 +103,14 @@ and icons have to be re-applied, so keep the directory under version control.
   minimised rather than killed.
 - **Icons and splash** are generated from `www/assets/icon-source.png` into
   `android/app/src/main/res/mipmap-*` and `drawable/splash.png`.
+- **In-app updates:** `MusicUpdaterPlugin` (registered in `MainActivity`)
+  downloads the release APK inside the app, reports progress to the About
+  panel, verifies the package name/version/signing certificate against the
+  installed copy, and opens the system installer via `FileProvider` +
+  `REQUEST_INSTALL_PACKAGES`. Android asks once for permission to install
+  unknown apps from MyMusic; the check button then resumes the download.
+  Opening a browser is only a fallback for the web build when the native
+  plugin is not present.
 
 ## Versioning and releases
 
@@ -136,7 +144,12 @@ release build.
 
 The in-app update check reads `UPDATE_API`/`UPDATE_FEED` from
 `www/js/config.js`. Point `UPDATE_REPO` at the public repository that publishes
-the releases before relying on it.
+the releases before relying on it. The Android app downloads the APK attached
+to the latest release itself and hands it to the system installer; it does not
+open Chrome. Because the updater checks the signing certificate first, an
+update will only install over a build signed with the same MyMusic release key
+(installing the GitHub release APK once is enough after a debug or differently
+signed install).
 
 ## Tests
 
