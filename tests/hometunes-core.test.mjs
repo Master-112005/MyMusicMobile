@@ -207,3 +207,17 @@ Core.resolveServerBase(savedServer, { native: true, enabled: true, status: ready
 assert.equal(savedServer, 'http://100.114.69.62:8080');
 
 console.log('hometunes-core: all assertions passed');
+
+// createLimiter: never more than `max` jobs at once, newest waiting job first
+{
+  const run = Core.createLimiter(2);
+  let active = 0, peak = 0;
+  const order = [];
+  await Promise.all([1, 2, 3, 4].map(n => run(async () => {
+    order.push(n); peak = Math.max(peak, ++active);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    active--;
+  })));
+  assert.equal(peak, 2);
+  assert.deepEqual(order, [1, 2, 4, 3]);
+}

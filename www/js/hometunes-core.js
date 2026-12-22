@@ -257,6 +257,23 @@
     return (error && error.message) || 'Could not pair with HomeTunes.';
   }
 
+  /**
+   * Runs at most `max` async jobs at once, newest first, so cover downloads
+   * never take every connection the audio stream needs.
+   */
+  function createLimiter(max) {
+    const waiting = [];
+    let active = 0;
+    const next = () => {
+      while (active < max && waiting.length) {
+        const { job, resolve, reject } = waiting.pop();
+        active++;
+        Promise.resolve().then(job).then(resolve, reject).finally(() => { active--; next(); });
+      }
+    };
+    return job => new Promise((resolve, reject) => { waiting.push({ job, resolve, reject }); next(); });
+  }
+
   function segments(version) {
     return String(version || '')
       .replace(/^v/i, '')
@@ -303,6 +320,7 @@
     parseErrorBody,
     friendlyPairingError,
     compareVersions,
+    createLimiter,
     defaultDeviceName
   };
 });

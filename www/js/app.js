@@ -725,6 +725,21 @@
     return request(connection && connection.serverUrl, `/search?${params.toString()}`);
   }
 
+  // Android's WebView opens only 6 connections to the server. Covers may use 2.
+  const coverQueue = Core.createLimiter(2);
+
+  // Downloads a cover into the browser cache. Resolves false on error/timeout.
+  function loadCover(url) {
+    return new Promise(resolve => {
+      const image = new Image();
+      const done = ok => { clearTimeout(timer); image.onload = image.onerror = null; if (!ok) image.src = ''; resolve(ok); };
+      const timer = setTimeout(done, 15000, false);
+      image.onload = () => done(true);
+      image.onerror = () => done(false);
+      image.src = url;
+    });
+  }
+
   function getTrackInfo(songId) {
     const song = songIndex.get(String(songId));
     const fallbackDuration = song && Number(song.duration_ms) > 0 ? Number(song.duration_ms) / 1000 : undefined;
@@ -734,16 +749,17 @@
     // Covers are restored after a route change by music.js. While the relay is
     // not ready there is no usable cover URL, so do not cache a broken one.
     if (!route.ready) return Promise.resolve({ artwork: '', duration: fallbackDuration });
-    let url = coverUrls.get(song.id);
-    if (!url) {
-      url = mediaUrlForRoute(route, `/songs/${encodeURIComponent(song.id)}/cover`);
+    const cached = coverUrls.get(song.id);
+    if (cached) return Promise.resolve({ artwork: cached, duration: fallbackDuration });
+    // size= asks for a thumbnail; an older server ignores it and sends the original.
+    const media = mediaUrlForRoute(route, `/songs/${encodeURIComponent(song.id)}/cover`);
+    const url = `${media}${media.includes('?') ? '&' : '?'}size=512`;
+    return coverQueue(() => loadCover(url)).then(ok => {
+      if (!ok) return { artwork: '', duration: fallbackDuration };
       coverUrls.set(song.id, url);
-      while (coverUrls.size > 600) {
-        const [oldId] = coverUrls.entries().next().value;
-        coverUrls.delete(oldId);
-      }
-    }
-    return Promise.resolve({ artwork: url, duration: fallbackDuration });
+      while (coverUrls.size > 600) coverUrls.delete(coverUrls.keys().next().value);
+      return { artwork: url, duration: fallbackDuration };
+    });
   }
 
   async function getStreamUrl(songId) {
