@@ -2193,7 +2193,7 @@ async function handleTrackPlaybackError(track, request) {
     if (request !== trackRequest) return;
     const stillAvailable = found.some(item => keyOfPath(item.path) === keyOfPath(track.path));
     const removed = reconcileLibraryScan(found, track.path);
-    showToast(removed || !stillAvailable ? 'Song is no longer in your HomeTunes library' : 'This audio format could not be played on this phone');
+    showToast(removed || !stillAvailable ? 'Song is no longer in your HomeTunes library' : await window.HomeTunes.explainStreamError(track.path));
   } catch {
     showToast('Could not check HomeTunes for this song');
   }

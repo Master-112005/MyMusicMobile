@@ -773,6 +773,28 @@
     return mediaUrlForRoute(route, `/songs/${encodeURIComponent(id)}/stream`);
   }
 
+  // <audio> reports every failure (401, 404, no route) as an unplayable format.
+  // Ask for the first bytes of the same URL to find out what really happened.
+  async function explainStreamError(songId) {
+    try {
+      const url = await getStreamUrl(songId);
+      const headers = { Range: 'bytes=0-1' };
+      let status;
+      if (nativeHttp()) {
+        const response = await nativeRequest(url, { headers, responseType: 'blob', timeout: 15000 });
+        status = Number(response && response.status) || 0;
+      } else {
+        status = (await fetch(url, { headers, cache: 'no-store' })).status;
+      }
+      if (status === 200 || status === 206) return 'The server sent this song, but the phone player could not play it';
+      if (status === 401) return 'HomeTunes refused the song key. Rebuild and restart HomeTunes.exe, or pair again';
+      if (status === 404) return 'HomeTunes cannot find this song. Press Rescan on the PC';
+      return `HomeTunes could not send this song (error ${status})`;
+    } catch (error) {
+      return (error && error.message) || 'Could not reach HomeTunes to play this song';
+    }
+  }
+
   function clearMediaCaches() {
     coverUrls.clear();
     songIndex.clear();
@@ -1489,6 +1511,7 @@
     searchSongs,
     getTrackInfo,
     getStreamUrl,
+    explainStreamError,
     isBuiltInTailscaleEnabled: () => Boolean(tailscalePlugin()) && tailscaleEnabled,
     getTailscaleStatus: () => ({ supported: Boolean(tailscalePlugin()), enabled: tailscaleEnabled, status: { ...tailscaleStatus, ips: [...tailscaleStatus.ips] } }),
     checkForUpdates
