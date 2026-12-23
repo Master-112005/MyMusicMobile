@@ -43,8 +43,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -161,19 +159,23 @@ fun PlayerScreen(vm: MusicViewModel) {
                 )
             }
 
-            // Artwork
+            // Artwork with the spinning CD behind it.
             Box(
                 modifier = Modifier
                     .widthIn(max = 340.dp)
                     .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .discBehind()
-                    .padding(48.dp),
+                    .aspectRatio(1f),
                 contentAlignment = Alignment.Center,
             ) {
+                RotatingDisc(
+                    playing = vm.isPlaying && vm.currentIndex >= 0,
+                    modifier = Modifier.matchParentSize(),
+                )
                 Artwork(
                     bitmap = track?.let { vm.coverFor(it.path) },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(48.dp),
                     corner = 28.dp,
                     glyphSize = 76.dp,
                 )
@@ -248,11 +250,9 @@ fun PlayerScreen(vm: MusicViewModel) {
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
 
-            Visualizer(vm.isPlaying, Modifier.fillMaxWidth().height(56.dp))
-
-            // Seek bar
+            // Seek bar with the visualizer layered behind its thin rail.
             val total = vm.durationMs().coerceAtLeast(1L)
             var dragging by remember { mutableStateOf(false) }
             var dragValue by remember { mutableStateOf(0f) }
@@ -262,29 +262,33 @@ fun PlayerScreen(vm: MusicViewModel) {
             }
             val canSeek = vm.currentIndex >= 0 && !vm.trackLoading && !vm.playbackEnded
             val fraction = if (dragging) dragValue else (vm.playbackPositionMs.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-            Slider(
-                value = fraction.coerceIn(0f, 1f),
-                onValueChange = {
-                    dragging = true
-                    dragValue = it
-                },
-                onValueChangeFinished = {
-                    if (dragging) {
-                        dragging = false
-                        vm.seekToFraction(dragValue)
-                    }
-                },
-                enabled = canSeek,
-                colors = SliderDefaults.colors(
-                    thumbColor = MusicColors.Ink,
-                    activeTrackColor = MusicColors.Ink,
-                    inactiveTrackColor = MusicColors.GlassHigh,
-                    disabledThumbColor = MusicColors.Faint,
-                    disabledActiveTrackColor = MusicColors.Faint,
-                    disabledInactiveTrackColor = MusicColors.Hair,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Visualizer(
+                    playing = vm.isPlaying,
+                    modifier = Modifier.matchParentSize(),
+                )
+                MusicSeekBar(
+                    fraction = fraction,
+                    enabled = canSeek,
+                    onSeekStart = { dragging = true },
+                    onSeek = {
+                        dragging = true
+                        dragValue = it
+                    },
+                    onSeekFinished = {
+                        if (dragging) {
+                            dragging = false
+                            vm.seekToFraction(dragValue)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -411,15 +415,12 @@ fun PlayerScreen(vm: MusicViewModel) {
                     iconSize = 20.dp,
                 )
                 Spacer(Modifier.width(6.dp))
-                Slider(
-                    value = if (vm.muted) 0f else (vm.volume / 100f).coerceIn(0f, 1f),
-                    onValueChange = { vm.setVolume((it * 100f).roundToInt()) },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = MusicColors.Ink,
-                        activeTrackColor = MusicColors.InkDim,
-                        inactiveTrackColor = MusicColors.GlassHigh,
-                    ),
+                MusicSeekBar(
+                    fraction = if (vm.muted) 0f else (vm.volume / 100f).coerceIn(0f, 1f),
+                    enabled = true,
+                    onSeekStart = {},
+                    onSeek = { vm.setVolume((it * 100f).roundToInt()) },
+                    onSeekFinished = {},
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(6.dp))

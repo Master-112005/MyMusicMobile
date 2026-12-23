@@ -29,6 +29,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,16 +69,17 @@ private fun pairingFieldColors() = OutlinedTextFieldDefaults.colors(
 fun PairingScreen(vm: MusicViewModel) {
     val state = vm.pairing
     val tailscale = vm.pairingTailscaleUi()
+    var scannerOpen by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MusicColors.Background)
-            .systemBarsPadding()
-            .imePadding(),
+            .background(MusicColors.Background),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -123,6 +128,21 @@ fun PairingScreen(vm: MusicViewModel) {
 
                 if (!state.offline) {
                     Spacer(Modifier.height(16.dp))
+                    PillButton(
+                        text = "Scan QR code",
+                        onClick = { scannerOpen = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.busy,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Point your camera at the QR code in the HomeTunes window on your PC to connect in one step.",
+                        color = MusicColors.Muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                    )
+
+                    Spacer(Modifier.height(14.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -291,6 +311,13 @@ fun PairingScreen(vm: MusicViewModel) {
                 )
             }
             Spacer(Modifier.height(18.dp))
+        }
+
+        if (scannerOpen) {
+            QrScannerOverlay(
+                onScanned = { text -> vm.pairWithQr(text) },
+                onClose = { scannerOpen = false },
+            )
         }
     }
 }

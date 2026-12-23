@@ -48,7 +48,7 @@ data class PairingState(
     val allowBack: Boolean = false,
     val kicker: String = "HOMETUNES",
     val title: String = "Connect to your music",
-    val message: String = "Start HomeTunes on your PC, then enter the server address and 6-digit pairing code shown in its window.",
+    val message: String = "Start HomeTunes on your PC, then scan the QR code in its window \u2014 or enter the address and 6-digit pairing code.",
     val serverUrl: String = "",
     val code: String = "",
     val uri: String = "",
@@ -423,7 +423,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             message = message ?: if (offline) {
                 "This phone is still paired, but it could not reach HomeTunes. Make sure the PC is awake, HomeTunes is running, and this phone is on the same Wi-Fi or Tailscale network."
             } else {
-                "Start HomeTunes on your PC, then enter the server address and 6-digit pairing code shown in its window."
+                "Start HomeTunes on your PC, then scan the QR code in its window \u2014 or enter the address and 6-digit pairing code."
             },
             serverUrl = if (offline) "" else builtServer,
             code = if (offline) "" else (code ?: ""),
@@ -484,6 +484,32 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         } catch (error: Exception) {
             pairing = pairing.copy(error = error.message ?: "That pairing link is not valid.")
         }
+    }
+
+    /**
+     * Applies the text decoded from the desktop pairing QR
+     * (`hometunes://pair?host=...&port=...&code=...`) and starts pairing.
+     * Returns null when the code was accepted, or a message for the scanner
+     * to show while it keeps looking.
+     */
+    fun pairWithQr(text: String): String? {
+        val parsed = try {
+            HomeTunesCore.parsePairingUri(text)
+        } catch (error: Exception) {
+            return error.message ?: "That QR code is not a valid HomeTunes pairing link."
+        }
+        if (!HomeTunesCore.isValidPairingCode(parsed.code)) {
+            return "That QR code does not contain a 6-digit pairing code. Show the QR in the HomeTunes window again."
+        }
+        if (pairing.busy) return "Already pairing. Give it a moment."
+        pairing = pairing.copy(
+            serverUrl = parsed.serverUrl,
+            code = parsed.code,
+            uri = "",
+            error = "",
+        )
+        submitPairing()
+        return null
     }
 
     fun handleDeepLink(uri: String?) {

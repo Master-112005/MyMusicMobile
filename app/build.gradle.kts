@@ -6,8 +6,8 @@ plugins {
 }
 
 // The Kotlin-native app version. The release workflow reads these two values.
-val appVersionName = "1.0.9"
-val appVersionCode = 10009
+val appVersionName = "1.0.10"
+val appVersionCode = 10010
 
 val releaseKeystore: String? = System.getenv("MYMUSIC_KEYSTORE")
 
@@ -93,6 +93,13 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    // In-app QR pairing scanner: CameraX preview + ZXing QR decoding.
+    implementation("androidx.camera:camera-core:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

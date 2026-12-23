@@ -1,5 +1,6 @@
 package com.myplayer.music.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -25,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -273,26 +281,71 @@ fun PosterCard(key: String, title: String, subtitle: String, icon: ImageVector, 
     }
 }
 
-/** CD disc peeking out behind the player artwork. */
-fun Modifier.discBehind(): Modifier = drawBehind {
-    val radius = size.minDimension / 2
-    val centre = Offset(size.width / 2f, size.height / 2f)
-    drawCircle(
-        Brush.radialGradient(
-            listOf(Color(0xFF1C1C1C), Color(0xFF080808)),
-            center = centre,
-            radius = radius,
-        ),
-        radius,
-        centre,
-    )
-    for (i in 8..19) {
+/**
+ * Spinning CD behind the player artwork, matching the desktop `.artwork-disc`:
+ * dark grooves, a conic light sheen and a rim highlight. It only turns while
+ * music is playing and resumes from the same angle after a pause.
+ */
+@Composable
+fun RotatingDisc(playing: Boolean, modifier: Modifier = Modifier) {
+    var angle by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(playing) {
+        if (!playing) return@LaunchedEffect
+        var last = 0L
+        while (true) {
+            val now = withFrameNanos { it }
+            if (last != 0L) {
+                val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                // One full turn every 14 seconds, like the desktop animation.
+                angle = (angle + dt * (360f / 14f)) % 360f
+            }
+            last = now
+        }
+    }
+    Canvas(modifier.graphicsLayer { rotationZ = angle }) {
+        val radius = size.minDimension / 2f
+        val centre = Offset(size.width / 2f, size.height / 2f)
+        // Disc body with a soft light source at the top-left.
         drawCircle(
-            Color(0x2EFFFFFF),
-            radius * i / 20f,
-            centre,
-            style = Stroke(1f),
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF2E2E2E), Color(0xFF0A0A0A), Color(0xFF000000)),
+                center = Offset(size.width * 0.36f, size.height * 0.28f),
+                radius = size.maxDimension * 0.95f,
+            ),
+            radius = radius,
+            center = centre,
+        )
+        // Grooves
+        for (i in 8..19) {
+            drawCircle(
+                color = Color(0x2EFFFFFF),
+                radius = radius * i / 20f,
+                center = centre,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+        }
+        // Rotating conic sheen (desktop: conic-gradient from 210deg).
+        drawCircle(
+            brush = Brush.sweepGradient(
+                0.00f to Color(0x38FFFFFF),
+                0.18f to Color.Transparent,
+                0.52f to Color.Transparent,
+                0.68f to Color(0x1AFFFFFF),
+                0.82f to Color.Transparent,
+                1.00f to Color(0x38FFFFFF),
+                center = centre,
+            ),
+            radius = radius,
+            center = centre,
+        )
+        // Hub rings (mostly hidden behind the cover, visible on the rim).
+        drawCircle(color = Color(0xFF050505), radius = radius * 0.18f, center = centre)
+        drawCircle(color = Color(0xFF1C1C1C), radius = radius * 0.085f, center = centre)
+        drawCircle(
+            color = Color(0x33FFFFFF),
+            radius = radius,
+            center = centre,
+            style = Stroke(width = 1.dp.toPx()),
         )
     }
-    drawCircle(Color(0x33FFFFFF), radius, centre, style = Stroke(1.dp.toPx()))
 }

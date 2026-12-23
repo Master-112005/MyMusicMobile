@@ -93,13 +93,19 @@ import com.myplayer.music.data.Track
 
 @Composable
 fun MainHome(vm: MusicViewModel) {
+    // Recommendations start hidden; the top-bar button shows or hides them.
+    var recommendationsOpen by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MusicColors.Background)
             .statusBarsPadding(),
     ) {
-        HomeTopBar(vm)
+        HomeTopBar(
+            vm = vm,
+            recommendationsOpen = recommendationsOpen,
+            onToggleRecommendations = { recommendationsOpen = !recommendationsOpen },
+        )
         Box(modifier = Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 840.dp).fillMaxWidth()) {
             when (vm.homeView) {
                 "all" -> LibraryList(vm, emptyTitle = "No songs yet", emptySubtitle = "Add music in HomeTunes on your PC, then refresh", showRefresh = true)
@@ -109,7 +115,7 @@ fun MainHome(vm: MusicViewModel) {
                 "search" -> SearchScreen(vm)
                 "queue" -> QueueScreen(vm)
                 "settings" -> SettingsScreen(vm)
-                else -> HomeOverview(vm)
+                else -> HomeOverview(vm, showRecommendations = recommendationsOpen)
             }
         }
         MiniPlayerBar(vm)
@@ -117,7 +123,11 @@ fun MainHome(vm: MusicViewModel) {
 }
 
 @Composable
-private fun HomeTopBar(vm: MusicViewModel) {
+private fun HomeTopBar(
+    vm: MusicViewModel,
+    recommendationsOpen: Boolean,
+    onToggleRecommendations: () -> Unit,
+) {
     val onHome = vm.homeView == "home"
     Row(
         modifier = Modifier
@@ -166,7 +176,15 @@ private fun HomeTopBar(vm: MusicViewModel) {
         when (vm.homeView) {
             "home" -> {
                 MusicIconButton(Icons.Rounded.Refresh, "Refresh library", { vm.rescan() })
+                MusicIconButton(
+                    icon = Icons.Rounded.AutoAwesome,
+                    contentDescription = if (recommendationsOpen) "Hide recommendations" else "Show recommendations",
+                    onClick = onToggleRecommendations,
+                    tint = if (recommendationsOpen) MusicColors.Ink else MusicColors.InkDim,
+                    background = if (recommendationsOpen) MusicColors.GlassHigh else Color.Transparent,
+                )
                 MusicIconButton(Icons.Rounded.Search, "Search library", { vm.openSearch() })
+                MusicIconButton(Icons.Rounded.Add, "New playlist", { vm.openCreatePlaylist() })
                 MusicIconButton(Icons.Rounded.Settings, "Settings", { vm.showHome("settings") })
             }
             "all", "favorites", "recommendations" -> {
@@ -219,7 +237,7 @@ private fun UpdateBar(vm: MusicViewModel) {
 }
 
 @Composable
-private fun HomeOverview(vm: MusicViewModel) {
+private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
     val tracks = vm.tracks
     val favoriteCount = tracks.count { vm.favorites.contains(it.path) }
     Column(
@@ -230,7 +248,8 @@ private fun HomeOverview(vm: MusicViewModel) {
     ) {
         UpdateBar(vm)
 
-        // Recommendations shelf
+        // Recommendations shelf: only shown while toggled on from the top bar.
+        if (showRecommendations) {
         GlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Row(
@@ -309,7 +328,8 @@ private fun HomeOverview(vm: MusicViewModel) {
             }
         }
 
-        Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(14.dp))
+        }
 
         // Shortcut cards
         Row(
@@ -335,15 +355,7 @@ private fun HomeOverview(vm: MusicViewModel) {
         }
 
         Spacer(Modifier.height(20.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SectionLabel("PLAYLISTS", modifier = Modifier.weight(1f))
-            PillButton(text = "New playlist", onClick = { vm.openCreatePlaylist() }, primary = false)
-        }
+        SectionLabel("PLAYLISTS")
         Spacer(Modifier.height(8.dp))
         if (vm.playlists.isEmpty()) {
             GlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(16.dp)) {
@@ -351,13 +363,11 @@ private fun HomeOverview(vm: MusicViewModel) {
                     Text("No playlists yet", color = MusicColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Create a playlist to group songs from your HomeTunes library.",
+                        "Tap + in the top bar to create a playlist and group songs from your HomeTunes library.",
                         color = MusicColors.Muted,
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                     )
-                    Spacer(Modifier.height(12.dp))
-                    PillButton(text = "Create playlist", onClick = { vm.openCreatePlaylist() }, primary = false)
                 }
             }
         } else {
