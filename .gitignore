@@ -1,16 +1,22 @@
-node_modules/
-android/.gradle/
-android/app/build/
-android/build/
-android/local.properties
-# Signing keys never belong in git; CI decodes its key from repository secrets.
-android/*.jks
-android/*.keystore
+# Gradle and Android build output
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+
+# Packaged release artifacts (built by CI into dist/)
+dist/
+
+# Signing material — never commit keys or passwords
+*.jks
 *.keystore
-android/app/src/main/assets/public/
-android/app/src/main/assets/capacitor.config.json
-android/app/src/main/assets/capacitor.plugins.json
-android/capacitor-cordova-android-plugins/
-*.log
+*.p12
+*.base64
+.signing/
+
+# OS / editor noise
 .DS_Store
 Thumbs.db
+*.log
