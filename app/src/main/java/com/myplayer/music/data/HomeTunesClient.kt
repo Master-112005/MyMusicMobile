@@ -172,10 +172,10 @@ class HomeTunesClient(
             }
             throw error
         }
-        if (status == null || status.optString("name", "") != "HomeTunes") {
+        if (status == null || !HomeTunesCore.isSupportedServerName(status.optString("name", ""))) {
             throw HomeTunesException(
                 "bad_response",
-                "That address answered, but it is not HomeTunes. Check the address and port on your PC.",
+                "That address answered, but it is not HomeTunes or MyMusicServer. Check the address and port on your PC.",
             )
         }
         if (status.optBoolean("paired", false)) {
@@ -226,10 +226,10 @@ class HomeTunesClient(
     /** Verifies the saved key against the server; throws a classified exception on failure. */
     suspend fun verifyConnection(connection: Connection): ServerInfo {
         val status = request(connection.serverUrl, "/status", auth = false, timeoutMs = 6500)
-        if (status == null || status.optString("name", "") != "HomeTunes") {
+        if (status == null || !HomeTunesCore.isSupportedServerName(status.optString("name", ""))) {
             throw HomeTunesException(
                 "bad_response",
-                "That address answered, but it is not HomeTunes. Check that HomeTunes is running on your PC.",
+                "That address answered, but it is not HomeTunes or MyMusicServer. Check that HomeTunes or MyMusicServer is running on your PC.",
                 0,
             )
         }

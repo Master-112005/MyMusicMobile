@@ -81,6 +81,14 @@ object HomeTunesCore {
 
     fun isValidPairingCode(code: String): Boolean = Regex("^\\d{6}$").matches(normalizePairingCode(code))
 
+    /**
+     * Server names reported by `GET /api/v1/status` that this app can pair with.
+     * Older servers report "HomeTunes"; MyMusicServer 0.2.0 and later report
+     * "MyMusicServer". Both expose the same `/api/v1` contract.
+     */
+    fun isSupportedServerName(name: String?): Boolean =
+        name == "HomeTunes" || name == "MyMusicServer"
+
     data class PairingLink(val serverUrl: String, val host: String, val port: String, val code: String)
 
     fun parsePairingUri(input: String): PairingLink {

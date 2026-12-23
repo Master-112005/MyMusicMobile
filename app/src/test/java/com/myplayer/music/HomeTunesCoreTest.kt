@@ -17,6 +17,15 @@ class HomeTunesCoreTest {
     }
 
     @Test
+    fun bothServerNamesAreAccepted() {
+        assertTrue(HomeTunesCore.isSupportedServerName("MyMusicServer"))
+        assertTrue(HomeTunesCore.isSupportedServerName("HomeTunes"))
+        assertFalse(HomeTunesCore.isSupportedServerName("OtherServer"))
+        assertFalse(HomeTunesCore.isSupportedServerName(""))
+        assertFalse(HomeTunesCore.isSupportedServerName(null))
+    }
+
+    @Test
     fun pairingCodeAllowsSpacesAndDashes() {
         assertTrue(HomeTunesCore.isValidPairingCode("123 456"))
         assertTrue(HomeTunesCore.isValidPairingCode("123-456"))

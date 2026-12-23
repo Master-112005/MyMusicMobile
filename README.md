@@ -26,7 +26,7 @@ the app's `SharedPreferences`.
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/status` | Reachability before pairing |
+| `GET /api/v1/status` | Reachability before pairing (`name` may be `HomeTunes` or `MyMusicServer`) |
 | `POST /api/v1/pair` | Exchange the 6-digit code for a key |
 | `DELETE /api/v1/pair` | Forget this phone (Settings → Disconnect) |
 | `GET /api/v1/songs` | Library sync |
