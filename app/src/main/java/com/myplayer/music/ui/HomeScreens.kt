@@ -329,8 +329,10 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
             Spacer(Modifier.height(14.dp))
         }
 
-        // Default collections first (All Songs / Favorites), then created playlists.
+        // One PLAYLISTS section: default collections on top, created playlists below.
         Spacer(Modifier.height(4.dp))
+        SectionLabel("PLAYLISTS")
+        Spacer(Modifier.height(8.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -352,10 +354,7 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
                 onClick = { vm.showHome("favorites") },
             )
         }
-
-        Spacer(Modifier.height(18.dp))
-        SectionLabel("PLAYLISTS")
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
         if (vm.playlists.isEmpty()) {
             GlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(16.dp)) {
                 Column {
@@ -482,6 +481,7 @@ private fun LibraryList(vm: MusicViewModel, emptyTitle: String, emptySubtitle: S
                         track = track,
                         onPlay = { vm.playFromRow(track) },
                         onSwipeLeft = { vm.queuePlayNext(track) },
+                        onSwipeRight = if (vm.canRemoveFromQueue(track)) ({ vm.removeFromQueue(track.path) }) else null,
                     ) {
                         LibraryTrackMenu(vm, track, inPlaylist = false)
                     }
@@ -554,56 +554,28 @@ private fun PlaylistScreen(vm: MusicViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlaylistPoster(
-                coverKey = PlaylistCovers.key(playlist),
-                modifier = Modifier.size(64.dp),
-                corner = 16.dp,
-                iconSize = 26.dp,
+            Text(
+                text = playlist.name,
+                color = MusicColors.Ink,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = playlist.name,
-                        color = MusicColors.Ink,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    SortPicker(current = vm.sortMode, onSelect = vm::setSortMode)
-                    MusicIconButton(
-                        icon = Icons.Rounded.MoreVert,
-                        contentDescription = "Playlist options",
-                        onClick = { vm.openPlaylistMenu() },
-                        tint = MusicColors.Muted,
-                        size = 34.dp,
-                        iconSize = 19.dp,
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
-                        color = MusicColors.Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (list.isNotEmpty()) {
-                        PillButton(text = "Play", onClick = { vm.playFromRow(list.first()) })
-                    }
-                }
-            }
+            Spacer(Modifier.width(8.dp))
+            SortPicker(current = vm.sortMode, onSelect = vm::setSortMode)
+            MusicIconButton(
+                icon = Icons.Rounded.MoreVert,
+                contentDescription = "Playlist options",
+                onClick = { vm.openPlaylistMenu() },
+                tint = MusicColors.Muted,
+                size = 34.dp,
+                iconSize = 19.dp,
+            )
         }
         if (list.isEmpty()) {
             Column(
@@ -630,6 +602,7 @@ private fun PlaylistScreen(vm: MusicViewModel) {
                         onPlay = { vm.playFromRow(track) },
                         onRemoveFromPlaylist = { vm.removeTrackFromPlaylist(track.path) },
                         onSwipeLeft = { vm.queuePlayNext(track) },
+                        onSwipeRight = if (vm.canRemoveFromQueue(track)) ({ vm.removeFromQueue(track.path) }) else null,
                     ) {
                         LibraryTrackMenu(vm, track, inPlaylist = true)
                     }
@@ -676,6 +649,7 @@ private fun RecommendationsScreen(vm: MusicViewModel) {
                         track = track,
                         onPlay = { vm.playRecommendedTrack(track.path) },
                         onSwipeLeft = { vm.queuePlayNext(track) },
+                        onSwipeRight = if (vm.canRemoveFromQueue(track)) ({ vm.removeFromQueue(track.path) }) else null,
                     ) {
                         var expanded by remember { mutableStateOf(false) }
                         Box {
@@ -757,6 +731,7 @@ private fun SearchScreen(vm: MusicViewModel) {
                         track = track,
                         onPlay = { vm.playFromRow(track) },
                         onSwipeLeft = { vm.queuePlayNext(track) },
+                        onSwipeRight = if (vm.canRemoveFromQueue(track)) ({ vm.removeFromQueue(track.path) }) else null,
                     ) {
                         LibraryTrackMenu(vm, track, inPlaylist = false)
                     }
@@ -811,8 +786,8 @@ private fun QueueScreen(vm: MusicViewModel) {
                         onPlay = { vm.playFromRow(track) },
                         subtitle = if (isCurrent) "Now playing" else null,
                         showFavorite = false,
-                        onSwipeLeft = { vm.queuePlayNext(track) },
-                        onSwipeRight = if (!isCurrent) ({ vm.removeFromQueue(track.path) }) else null,
+                        onSwipeLeft = if (!isCurrent) ({ vm.queuePlayNext(track) }) else null,
+                        onSwipeRight = if (vm.canRemoveFromQueue(track)) ({ vm.removeFromQueue(track.path) }) else null,
                     ) {
                         var expanded by remember { mutableStateOf(false) }
                         Box {

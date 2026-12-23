@@ -1915,6 +1915,12 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             (queueView && track.path != currentPath)
     }
 
+    fun canRemoveFromQueue(track: Track): Boolean {
+        val currentPath = currentTrack()?.path
+        if (homeView == "queue") return track.path != currentPath
+        return playNextPaths.contains(track.path)
+    }
+
     fun reorderTrackUp(track: Track) {
         moveTrackInList(track, -1)
     }

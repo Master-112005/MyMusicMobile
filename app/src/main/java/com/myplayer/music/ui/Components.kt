@@ -6,7 +6,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -42,7 +44,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,7 +53,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -69,7 +69,6 @@ import com.myplayer.music.MusicViewModel
 import com.myplayer.music.data.PlaylistCovers
 import com.myplayer.music.data.Track
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
 
 @Composable
 fun Kicker(text: String, modifier: Modifier = Modifier, color: Color = MusicColors.Muted) {
@@ -316,39 +315,34 @@ fun TrackRow(
     val density = LocalDensity.current
     val thresholdPx = with(density) { 56.dp.toPx() }
     val maxSwipePx = with(density) { 132.dp.toPx() }
-    val scope = rememberCoroutineScope()
     var offsetX by remember(track.path) { mutableFloatStateOf(0f) }
     val currentOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
     val currentOnSwipeRight by rememberUpdatedState(onSwipeRight)
-    val settleBack: () -> Unit = {
-        scope.launch {
-            animate(offsetX, 0f, animationSpec = tween(180)) { value, _ -> offsetX = value }
-        }
+    val dragState = rememberDraggableState { delta ->
+        val minX = if (currentOnSwipeLeft != null) -maxSwipePx else 0f
+        val maxX = if (currentOnSwipeRight != null) maxSwipePx else 0f
+        offsetX = (offsetX + delta).coerceIn(minX, maxX)
     }
-    val swipeModifier = if (swipeEnabled) Modifier
-        .pointerInput(track.path) {
-            detectHorizontalDragGestures(
-                onDragCancel = { settleBack() },
-                onDragEnd = {
-                    val dx = offsetX
-                    if (dx <= -thresholdPx && currentOnSwipeLeft != null) {
-                        currentOnSwipeLeft?.invoke()
-                        settleBack()
-                    } else if (dx >= thresholdPx && currentOnSwipeRight != null) {
-                        offsetX = 0f
-                        currentOnSwipeRight?.invoke()
-                    } else {
-                        settleBack()
-                    }
-                },
-                onHorizontalDrag = { change, dragAmount ->
-                    change.consume()
-                    val minX = if (currentOnSwipeLeft != null) -maxSwipePx else 0f
-                    val maxX = if (currentOnSwipeRight != null) maxSwipePx else 0f
-                    offsetX = (offsetX + dragAmount).coerceIn(minX, maxX)
-                },
-            )
-        } else Modifier
+    val swipeModifier = if (swipeEnabled) Modifier.draggable(
+        state = dragState,
+        orientation = Orientation.Horizontal,
+        onDragStopped = { velocity ->
+            val dx = offsetX
+            val flick = thresholdPx * 0.25f
+            val leftCommitted = dx <= -thresholdPx || (velocity < -800f && dx < -flick)
+            val rightCommitted = dx >= thresholdPx || (velocity > 800f && dx > flick)
+            if (leftCommitted && currentOnSwipeLeft != null) {
+                currentOnSwipeLeft?.invoke()
+                animate(offsetX, 0f, animationSpec = tween(180)) { value, _ -> offsetX = value }
+            } else if (rightCommitted && currentOnSwipeRight != null) {
+                val action = currentOnSwipeRight
+                offsetX = 0f
+                action?.invoke()
+            } else {
+                animate(offsetX, 0f, animationSpec = tween(180)) { value, _ -> offsetX = value }
+            }
+        },
+    ) else Modifier
 
     Box(
         modifier = modifier
