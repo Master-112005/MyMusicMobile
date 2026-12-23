@@ -1886,7 +1886,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun queueEmptyMessage(): String {
         return when {
-            homeView == "queue" -> "Nothing in the queue. Swipe right on a song to play it next."
+            homeView == "queue" -> "Nothing in the queue. Swipe left on a song to add it to the queue."
             homeView == "search" && searchQuery.isBlank() -> "Search by song, artist, album, or genre"
             homeView == "search" && searchIndexing -> "Checking song details\u2026"
             homeView == "search" && Search.parse(searchQuery).isNotEmpty() -> "No matching songs"

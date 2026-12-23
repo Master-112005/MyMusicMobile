@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
@@ -482,6 +481,7 @@ private fun LibraryList(vm: MusicViewModel, emptyTitle: String, emptySubtitle: S
                         vm = vm,
                         track = track,
                         onPlay = { vm.playFromRow(track) },
+                        onSwipeLeft = { vm.queuePlayNext(track) },
                     ) {
                         LibraryTrackMenu(vm, track, inPlaylist = false)
                     }
@@ -602,6 +602,8 @@ private fun PlaylistScreen(vm: MusicViewModel) {
                         vm = vm,
                         track = track,
                         onPlay = { vm.playFromRow(track) },
+                        onRemoveFromPlaylist = { vm.removeTrackFromPlaylist(track.path) },
+                        onSwipeLeft = { vm.queuePlayNext(track) },
                     ) {
                         LibraryTrackMenu(vm, track, inPlaylist = true)
                     }
@@ -647,6 +649,7 @@ private fun RecommendationsScreen(vm: MusicViewModel) {
                         vm = vm,
                         track = track,
                         onPlay = { vm.playRecommendedTrack(track.path) },
+                        onSwipeLeft = { vm.queuePlayNext(track) },
                     ) {
                         var expanded by remember { mutableStateOf(false) }
                         Box {
@@ -723,7 +726,12 @@ private fun SearchScreen(vm: MusicViewModel) {
                 contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp),
             ) {
                 items(results, key = { it.path }) { track ->
-                    TrackRow(vm = vm, track = track, onPlay = { vm.playFromRow(track) }) {
+                    TrackRow(
+                        vm = vm,
+                        track = track,
+                        onPlay = { vm.playFromRow(track) },
+                        onSwipeLeft = { vm.queuePlayNext(track) },
+                    ) {
                         LibraryTrackMenu(vm, track, inPlaylist = false)
                     }
                 }
@@ -761,7 +769,7 @@ private fun QueueScreen(vm: MusicViewModel) {
             ) {
                 EmptyState(
                     title = "Queue is empty",
-                    subtitle = "Nothing in the queue. Swipe right on a song to play it next.",
+                    subtitle = "Nothing in the queue. Swipe left on a song to add it, swipe right in the queue to remove it.",
                 )
             }
         } else {
@@ -776,18 +784,11 @@ private fun QueueScreen(vm: MusicViewModel) {
                         track = track,
                         onPlay = { vm.playFromRow(track) },
                         subtitle = if (isCurrent) "Now playing" else null,
+                        showFavorite = false,
+                        onSwipeLeft = { vm.queuePlayNext(track) },
+                        onSwipeRight = if (!isCurrent) ({ vm.removeFromQueue(track.path) }) else null,
                     ) {
                         var expanded by remember { mutableStateOf(false) }
-                        if (!isCurrent && vm.canRemoveTrack(track)) {
-                            MusicIconButton(
-                                icon = Icons.Rounded.RemoveCircleOutline,
-                                contentDescription = "Remove from queue",
-                                onClick = { vm.removeFromQueue(track.path) },
-                                tint = MusicColors.Muted,
-                                size = 34.dp,
-                                iconSize = 19.dp,
-                            )
-                        }
                         Box {
                             MusicIconButton(
                                 icon = Icons.Rounded.MoreVert,

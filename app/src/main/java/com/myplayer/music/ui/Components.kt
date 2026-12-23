@@ -1,9 +1,12 @@
 package com.myplayer.music.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -14,17 +17,21 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -32,20 +39,27 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
@@ -54,6 +68,8 @@ import androidx.compose.foundation.shape.GenericShape
 import com.myplayer.music.MusicViewModel
 import com.myplayer.music.data.PlaylistCovers
 import com.myplayer.music.data.Track
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 fun Kicker(text: String, modifier: Modifier = Modifier, color: Color = MusicColors.Muted) {
@@ -289,68 +305,185 @@ fun TrackRow(
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    showFavorite: Boolean = true,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
+    onSwipeLeft: (() -> Unit)? = null,
+    onSwipeRight: (() -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val isCurrent = vm.currentTrack()?.path == track.path
-    Row(
+    val swipeEnabled = onSwipeLeft != null || onSwipeRight != null
+    val density = LocalDensity.current
+    val thresholdPx = with(density) { 56.dp.toPx() }
+    val maxSwipePx = with(density) { 132.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    var offsetX by remember(track.path) { mutableFloatStateOf(0f) }
+    val currentOnSwipeLeft by rememberUpdatedState(onSwipeLeft)
+    val currentOnSwipeRight by rememberUpdatedState(onSwipeRight)
+    val settleBack: () -> Unit = {
+        scope.launch {
+            animate(offsetX, 0f, animationSpec = tween(180)) { value, _ -> offsetX = value }
+        }
+    }
+    val swipeModifier = if (swipeEnabled) Modifier
+        .pointerInput(track.path) {
+            detectHorizontalDragGestures(
+                onDragCancel = { settleBack() },
+                onDragEnd = {
+                    val dx = offsetX
+                    if (dx <= -thresholdPx && currentOnSwipeLeft != null) {
+                        currentOnSwipeLeft?.invoke()
+                        settleBack()
+                    } else if (dx >= thresholdPx && currentOnSwipeRight != null) {
+                        offsetX = 0f
+                        currentOnSwipeRight?.invoke()
+                    } else {
+                        settleBack()
+                    }
+                },
+                onHorizontalDrag = { change, dragAmount ->
+                    change.consume()
+                    val minX = if (currentOnSwipeLeft != null) -maxSwipePx else 0f
+                    val maxX = if (currentOnSwipeRight != null) maxSwipePx else 0f
+                    offsetX = (offsetX + dragAmount).coerceIn(minX, maxX)
+                },
+            )
+        } else Modifier
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (isCurrent) MusicColors.Glass else Color.Transparent)
-            .clickable(onClick = onPlay)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .then(swipeModifier),
     ) {
-        Artwork(
-            bitmap = vm.coverFor(track.path),
-            modifier = Modifier.size(46.dp),
-            corner = 12.dp,
-            glyphSize = 20.dp,
-        )
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = track.displayTitle,
-                color = if (isCurrent) MusicColors.Ink else MusicColors.Ink,
-                fontSize = 14.sp,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle ?: listOf(track.displayArtist, track.album)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" \u00b7 "),
-                color = MusicColors.Muted,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (vm.isQueuedNext(track.path)) {
+        if (swipeEnabled && offsetX < -1f && onSwipeLeft != null) {
+            // Swipe left: add / play next in the queue.
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(MusicColors.GlassHigh)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, Color(0xCC1F6FF0), Color(0xFF1F6FF0)),
+                        ),
+                    ),
+                contentAlignment = Alignment.CenterEnd,
             ) {
-                Text("UP NEXT", color = MusicColors.Ink, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                Row(
+                    modifier = Modifier.padding(end = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("QUEUE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
             }
-            Spacer(Modifier.width(4.dp))
         }
-        val liked = vm.isFavorite(track.path)
-        MusicIconButton(
-            if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            if (liked) "Remove from favorites" else "Add to favorites",
-            { vm.toggleFavoriteForTrack(track.path) },
-            tint = if (liked) MusicColors.Heart else MusicColors.Muted,
-            background = if (liked) MusicColors.HeartSoft else Color.Transparent,
-            borderColor = if (liked) MusicColors.HeartBorder else null,
-            size = 34.dp,
-            iconSize = 19.dp,
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        if (swipeEnabled && offsetX > 1f && onSwipeRight != null) {
+            // Swipe right: remove from the queue.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFFE0473F), Color(0xCCE0473F), Color.Transparent),
+                        ),
+                    ),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("REMOVE", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .clip(RoundedCornerShape(14.dp))
+                .background(MusicColors.Background)
+                .background(if (isCurrent) MusicColors.Glass else Color.Transparent)
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Artwork(
+                bitmap = vm.coverFor(track.path),
+                modifier = Modifier.size(46.dp),
+                corner = 12.dp,
+                glyphSize = 20.dp,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = track.displayTitle,
+                    color = MusicColors.Ink,
+                    fontSize = 14.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle ?: listOf(track.displayArtist, track.album)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" \u00b7 "),
+                    color = MusicColors.Muted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (vm.isQueuedNext(track.path)) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MusicColors.GlassHigh)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text("UP NEXT", color = MusicColors.Ink, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                }
+                Spacer(Modifier.width(4.dp))
+            }
+            if (showFavorite) {
+                val liked = vm.isFavorite(track.path)
+                MusicIconButton(
+                    if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (liked) "Remove from favorites" else "Add to favorites",
+                    { vm.toggleFavoriteForTrack(track.path) },
+                    tint = if (liked) MusicColors.Heart else MusicColors.Muted,
+                    background = if (liked) MusicColors.HeartSoft else Color.Transparent,
+                    borderColor = if (liked) MusicColors.HeartBorder else null,
+                    size = 34.dp,
+                    iconSize = 19.dp,
+                )
+            }
+            if (onRemoveFromPlaylist != null) {
+                MusicIconButton(
+                    icon = Icons.Rounded.RemoveCircleOutline,
+                    contentDescription = "Remove from playlist",
+                    onClick = onRemoveFromPlaylist,
+                    tint = MusicColors.Muted,
+                    size = 34.dp,
+                    iconSize = 19.dp,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+        }
     }
 }
 
