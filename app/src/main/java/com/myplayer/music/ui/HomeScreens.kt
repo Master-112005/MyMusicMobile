@@ -136,28 +136,31 @@ private fun HomeTopBar(
     ) {
         if (!onHome) {
             MusicIconButton(Icons.Rounded.ArrowBack, "Back", { vm.homeBack() })
-            Spacer(Modifier.width(4.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Kicker(
-                    when (vm.homeView) {
-                        "all" -> "LIBRARY"
-                        "playlist" -> "PLAYLIST"
-                        "favorites" -> "COLLECTION"
-                        "recommendations" -> "FOR YOU"
-                        "queue" -> "UP NEXT"
-                        "search" -> "FIND MUSIC"
-                        "settings" -> "APP"
-                        else -> "MYMUSIC"
-                    },
-                )
-                Text(
-                    text = vm.viewTitle(),
-                    color = MusicColors.Ink,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (vm.homeView == "playlist") {
+                Spacer(Modifier.weight(1f))
+            } else {
+                Spacer(Modifier.width(4.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Kicker(
+                        when (vm.homeView) {
+                            "all" -> "LIBRARY"
+                            "favorites" -> "COLLECTION"
+                            "recommendations" -> "FOR YOU"
+                            "queue" -> "UP NEXT"
+                            "search" -> "FIND MUSIC"
+                            "settings" -> "APP"
+                            else -> "MYMUSIC"
+                        },
+                    )
+                    Text(
+                        text = vm.viewTitle(),
+                        color = MusicColors.Ink,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         } else {
             Spacer(Modifier.width(10.dp))
@@ -191,9 +194,6 @@ private fun HomeTopBar(
                 MusicIconButton(Icons.Rounded.Home, "Home", { vm.showHome() })
             }
             "playlist" -> {
-                if (vm.canManagePlaylist()) {
-                    MusicIconButton(Icons.Rounded.MoreVert, "Playlist options", { vm.openPlaylistMenu() })
-                }
                 MusicIconButton(Icons.Rounded.Refresh, "Refresh library", { vm.rescan() })
                 MusicIconButton(Icons.Rounded.Search, "Search library", { vm.openSearch() })
                 MusicIconButton(Icons.Rounded.Home, "Home", { vm.showHome() })
@@ -565,20 +565,46 @@ private fun PlaylistScreen(vm: MusicViewModel) {
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(playlist.name, color = MusicColors.Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
-                    color = MusicColors.Muted,
-                    fontSize = 12.sp,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = playlist.name,
+                        color = MusicColors.Ink,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    SortPicker(current = vm.sortMode, onSelect = vm::setSortMode)
+                    MusicIconButton(
+                        icon = Icons.Rounded.MoreVert,
+                        contentDescription = "Playlist options",
+                        onClick = { vm.openPlaylistMenu() },
+                        tint = MusicColors.Muted,
+                        size = 34.dp,
+                        iconSize = 19.dp,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
+                        color = MusicColors.Muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (list.isNotEmpty()) {
+                        PillButton(text = "Play", onClick = { vm.playFromRow(list.first()) })
+                    }
+                }
             }
-            if (list.isNotEmpty()) {
-                PillButton(text = "Play", onClick = { vm.playFromRow(list.first()) })
-            }
-            Spacer(Modifier.width(6.dp))
-            MusicIconButton(Icons.Rounded.MoreVert, "Playlist options", { vm.openPlaylistMenu() })
         }
-        SortBar(vm)
         if (list.isEmpty()) {
             Column(
                 modifier = Modifier

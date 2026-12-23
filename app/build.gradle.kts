@@ -6,8 +6,8 @@ plugins {
 }
 
 // The Kotlin-native app version. The release workflow reads these two values.
-val appVersionName = "1.0.13"
-val appVersionCode = 10013
+val appVersionName = "1.0.14"
+val appVersionCode = 10014
 
 val releaseKeystore: String? = System.getenv("MYMUSIC_KEYSTORE")
 
