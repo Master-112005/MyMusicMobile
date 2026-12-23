@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlaylistPlay
@@ -75,6 +77,7 @@ fun MusicIconButton(
     enabled: Boolean = true,
     tint: Color = MusicColors.Ink,
     background: Color = Color.Transparent,
+    borderColor: Color? = null,
     size: Dp = 42.dp,
     iconSize: Dp = 22.dp,
 ) {
@@ -83,7 +86,10 @@ fun MusicIconButton(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(background),
+            .background(background)
+            .then(
+                if (borderColor != null) Modifier.border(1.dp, borderColor, CircleShape) else Modifier,
+            ),
         enabled = enabled,
     ) {
         Icon(
@@ -192,7 +198,7 @@ fun PlaylistPoster(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(corner))
-            .background(playlistCoverBrush(coverKey)),
+            .posterCover(coverKey),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -333,6 +339,17 @@ fun TrackRow(
             }
             Spacer(Modifier.width(4.dp))
         }
+        val liked = vm.isFavorite(track.path)
+        MusicIconButton(
+            if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            if (liked) "Remove from favorites" else "Add to favorites",
+            { vm.toggleFavoriteForTrack(track.path) },
+            tint = if (liked) MusicColors.Heart else MusicColors.Muted,
+            background = if (liked) MusicColors.HeartSoft else Color.Transparent,
+            borderColor = if (liked) MusicColors.HeartBorder else null,
+            size = 34.dp,
+            iconSize = 19.dp,
+        )
         Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
     }
 }
@@ -406,7 +423,7 @@ fun ToastHost(message: String?, modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xF21F232A))
+                .background(Color(0xF2222222))
                 .border(1.dp, MusicColors.HairStrong, RoundedCornerShape(16.dp))
                 .padding(horizontal = 18.dp, vertical = 11.dp),
         )

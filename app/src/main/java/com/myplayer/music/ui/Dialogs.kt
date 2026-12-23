@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,9 +82,9 @@ private fun DialogCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 560.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MusicColors.Surface)
-                    .border(1.dp, MusicColors.Hair, RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF272727), Color(0xFF1D1D1D))))
+                    .border(1.dp, MusicColors.Hair, RoundedCornerShape(22.dp))
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
             ) {
@@ -253,40 +255,47 @@ private fun PlaylistMenuDialog(vm: MusicViewModel) {
             ) {
                 for (key in row) {
                     val selected = state.cover == key
-                    val index = PlaylistCovers.keys.indexOf(key)
-                    Column(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { vm.setPlaylistCover(key) }
-                            .padding(vertical = 3.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { vm.setPlaylistCover(key) },
                     ) {
                         PlaylistPoster(
                             coverKey = key,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(58.dp)
-                                .then(
-                                    if (selected) {
-                                        Modifier.border(2.dp, MusicColors.Ink, RoundedCornerShape(14.dp))
-                                    } else Modifier,
-                                ),
-                            corner = 14.dp,
+                            modifier = Modifier.matchParentSize(),
+                            corner = 10.dp,
                             iconSize = 20.dp,
                         )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = PlaylistCovers.labels.getOrElse(index) { key.replaceFirstChar { it.uppercase() } },
-                            color = if (selected) MusicColors.Ink else MusicColors.Muted,
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                        )
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .border(2.dp, Color.White, RoundedCornerShape(10.dp)),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(5.dp)
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x66000000)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "Selected",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                     }
                 }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
         }
         Spacer(Modifier.height(10.dp))
         Text("Name", color = MusicColors.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)

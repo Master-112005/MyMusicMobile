@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -62,12 +63,12 @@ fun UpdateSheet(vm: MusicViewModel) {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                .background(MusicColors.Surface)
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF272727), Color(0xFF1B1B1B))))
                 .border(
                     1.dp,
                     MusicColors.Hair,
-                    RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+                    RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                 )
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {
@@ -141,7 +142,7 @@ fun UpdateSheet(vm: MusicViewModel) {
                     .fillMaxWidth()
                     .heightIn(max = 220.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(MusicColors.BackgroundSoft)
+                    .background(MusicColors.Glass)
                     .verticalScroll(rememberScrollState())
                     .padding(14.dp),
             ) {

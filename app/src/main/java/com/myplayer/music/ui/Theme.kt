@@ -11,11 +11,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object MusicColors {
-    val Background = Color(0xFF0A0B0D)
-    val BackgroundSoft = Color(0xFF121418)
-    val Surface = Color(0xFF17191D)
-    val SurfaceHigh = Color(0xFF1F2228)
-    val SurfaceRaised = Color(0xFF262A31)
+    val Background = Color(0xFF161616)
+    val BackgroundSoft = Color(0xFF2A2A2A)
+    val Surface = Color(0xFF222222)
+    val SurfaceHigh = Color(0xFF2A2A2A)
+    val SurfaceRaised = Color(0xFF333333)
     val Ink = Color(0xFFF3F5F7)
     val InkDim = Color(0xB8F3F5F7)
     val Muted = Color(0x85F3F5F7)
@@ -32,6 +32,10 @@ object MusicColors {
     val Warning = Color(0xFFFFC36B)
     val Scrim = Color(0xCC000000)
     val SheetScrim = Color(0xA6000000)
+    // Desktop MyMusic favourite heart: --ui-text-22 on the dark theme.
+    val Heart = Color(0xFFFF375F)
+    val HeartSoft = Color(0x1FFF375F)
+    val HeartBorder = Color(0x47FF375F)
 }
 
 private val MusicScheme = darkColorScheme(

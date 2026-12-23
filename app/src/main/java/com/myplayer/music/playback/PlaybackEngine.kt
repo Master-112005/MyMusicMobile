@@ -8,7 +8,12 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import java.nio.ByteBuffer
 
 /**
  * Process-wide audio player. Owned by the application so the foreground
@@ -19,6 +24,8 @@ class PlaybackEngine(context: Context) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
+
+    val spectrum = Spectrum()
 
     var onPlaybackState: (() -> Unit)? = null
     var onEnded: (() -> Unit)? = null
@@ -34,7 +41,7 @@ class PlaybackEngine(context: Context) {
 
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
-        val created = ExoPlayer.Builder(appContext).build()
+        val created = ExoPlayer.Builder(appContext, renderers()).build()
         created.setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -63,9 +70,24 @@ class PlaybackEngine(context: Context) {
         return created
     }
 
+    private fun renderers() = object : DefaultRenderersFactory(appContext) {
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink {
+            val tee = TeeAudioProcessor(object : TeeAudioProcessor.AudioBufferSink {
+                override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) = spectrum.reset(sampleRateHz, channelCount)
+                override fun handleBuffer(buffer: ByteBuffer) = spectrum.write(buffer)
+            })
+            return DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(tee))
+                .build()
+        }
+    }
+
     fun load(url: String, positionMs: Long, playWhenReady: Boolean) {
         val p = ensurePlayer()
         currentUrl = url
+        spectrum.baseMs = positionMs.coerceAtLeast(0L)
         p.setMediaItem(MediaItem.fromUri(url), positionMs.coerceAtLeast(0L))
         p.prepare()
         p.playWhenReady = playWhenReady
@@ -93,6 +115,7 @@ class PlaybackEngine(context: Context) {
     }
 
     fun seekTo(positionMs: Long) {
+        spectrum.baseMs = positionMs.coerceAtLeast(0L)
         player?.seekTo(positionMs.coerceAtLeast(0L))
     }
 

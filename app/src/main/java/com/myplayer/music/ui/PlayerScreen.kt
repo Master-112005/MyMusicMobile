@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
@@ -103,7 +104,7 @@ fun PlayerScreen(vm: MusicViewModel) {
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF121A26), MusicColors.Background, MusicColors.Background),
+                    listOf(MusicColors.BackgroundSoft, MusicColors.Background, MusicColors.Background),
                 ),
             )
             .statusBarsPadding()
@@ -128,6 +129,8 @@ fun PlayerScreen(vm: MusicViewModel) {
 
         Column(
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = 560.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp),
@@ -161,9 +164,11 @@ fun PlayerScreen(vm: MusicViewModel) {
             // Artwork
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
                     .widthIn(max = 340.dp)
-                    .aspectRatio(1f),
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .discBehind()
+                    .padding(48.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Artwork(
@@ -176,7 +181,7 @@ fun PlayerScreen(vm: MusicViewModel) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xB30A0B0D))
+                            .background(Color(0xB3161616))
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -226,8 +231,9 @@ fun PlayerScreen(vm: MusicViewModel) {
                     icon = if (favorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                     contentDescription = if (favorite) "Remove from favorites" else "Add to favorites",
                     onClick = { vm.toggleFavorite() },
-                    tint = if (favorite) Color(0xFFFF7A9A) else MusicColors.Ink,
-                    background = MusicColors.Glass,
+                    tint = if (favorite) MusicColors.Heart else MusicColors.Ink,
+                    background = if (favorite) MusicColors.HeartSoft else MusicColors.Glass,
+                    borderColor = if (favorite) MusicColors.HeartBorder else null,
                 )
                 Spacer(Modifier.width(8.dp))
                 MusicIconButton(
@@ -243,6 +249,8 @@ fun PlayerScreen(vm: MusicViewModel) {
             }
 
             Spacer(Modifier.height(14.dp))
+
+            Visualizer(vm.isPlaying, Modifier.fillMaxWidth().height(56.dp))
 
             // Seek bar
             val total = vm.durationMs().coerceAtLeast(1L)
@@ -444,7 +452,7 @@ private fun PlaybackOptionItem(label: String, checked: Boolean, onClick: () -> U
         trailingIcon = {
             if (checked) {
                 Icon(
-                    imageVector = Icons.Rounded.Favorite,
+                    imageVector = Icons.Rounded.Check,
                     contentDescription = "On",
                     tint = MusicColors.Success,
                     modifier = Modifier.size(16.dp),

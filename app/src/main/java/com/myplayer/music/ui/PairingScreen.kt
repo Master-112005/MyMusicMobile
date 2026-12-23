@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,8 +84,8 @@ fun PairingScreen(vm: MusicViewModel) {
                 modifier = Modifier
                     .size(58.dp)
                     .clip(CircleShape)
-                    .background(MusicColors.Glass)
-                    .border(1.dp, MusicColors.Hair, CircleShape),
+                    .background(Brush.linearGradient(listOf(MusicColors.GlassHigh, MusicColors.Glass)))
+                    .border(1.dp, MusicColors.HairStrong, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -98,9 +99,9 @@ fun PairingScreen(vm: MusicViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(MusicColors.Surface)
-                    .border(1.dp, MusicColors.Hair, RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF272727), Color(0xFF1C1C1C))))
+                    .border(1.dp, MusicColors.Hair, RoundedCornerShape(24.dp))
                     .padding(horizontal = 20.dp, vertical = 22.dp),
             ) {
                 Kicker(state.kicker)

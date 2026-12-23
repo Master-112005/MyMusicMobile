@@ -13,11 +13,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -97,7 +100,7 @@ fun MainHome(vm: MusicViewModel) {
             .statusBarsPadding(),
     ) {
         HomeTopBar(vm)
-        Box(modifier = Modifier.weight(1f)) {
+        Box(modifier = Modifier.weight(1f).align(Alignment.CenterHorizontally).widthIn(max = 840.dp).fillMaxWidth()) {
             when (vm.homeView) {
                 "all" -> LibraryList(vm, emptyTitle = "No songs yet", emptySubtitle = "Add music in HomeTunes on your PC, then refresh", showRefresh = true)
                 "favorites" -> LibraryList(vm, emptyTitle = "Your favorite songs will appear here", emptySubtitle = "Tap the heart on a song to save it here.", showRefresh = false)
@@ -196,7 +199,7 @@ private fun UpdateBar(vm: MusicViewModel) {
             .clip(RoundedCornerShape(16.dp))
             .background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xFF1E2A3A), Color(0xFF1A1F2A)),
+                    listOf(MusicColors.GlassHigh, MusicColors.Glass),
                 ),
             )
             .border(1.dp, MusicColors.Hair, RoundedCornerShape(16.dp))
@@ -358,7 +361,8 @@ private fun HomeOverview(vm: MusicViewModel) {
                 }
             }
         } else {
-            for (row in vm.playlists.chunked(2)) {
+            val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
+            for (row in vm.playlists.chunked(columns)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -370,7 +374,7 @@ private fun HomeOverview(vm: MusicViewModel) {
                             onClick = { vm.showHome("playlist", playlist.id) },
                         )
                     }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
                 Spacer(Modifier.height(12.dp))
             }
@@ -412,70 +416,16 @@ private fun HomeOverview(vm: MusicViewModel) {
 }
 
 @Composable
-private fun ShortcutCard(
-    modifier: Modifier,
-    coverKey: String,
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit,
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(MusicColors.Surface)
-            .border(1.dp, MusicColors.Hair, RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(86.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(
-                    when (coverKey) {
-                        "all" -> Brush.linearGradient(listOf(Color(0xFF3A4A6B), Color(0xFF1C2436), Color(0xFF101420)))
-                        else -> Brush.linearGradient(listOf(Color(0xFF5A2B45), Color(0xFF3A1B31), Color(0xFF1A0E18)))
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(34.dp))
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(title, color = MusicColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, color = MusicColors.Muted, fontSize = 12.sp)
-    }
-}
+private fun ShortcutCard(modifier: Modifier, coverKey: String, icon: ImageVector, title: String, subtitle: String, onClick: () -> Unit) =
+    PosterCard(coverKey, title, subtitle, icon, modifier, onClick)
 
 @Composable
-private fun PlaylistCard(playlist: Playlist, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(MusicColors.Surface)
-            .border(1.dp, MusicColors.Hair, RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(12.dp),
-    ) {
-        PlaylistPoster(
-            coverKey = PlaylistCovers.key(playlist),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(96.dp),
-            corner = 13.dp,
-            iconSize = 32.dp,
-        )
-        Spacer(Modifier.height(10.dp))
-        Text(playlist.name, color = MusicColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
-            color = MusicColors.Muted,
-            fontSize = 12.sp,
-        )
-    }
-}
+private fun PlaylistCard(playlist: Playlist, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    PosterCard(
+        PlaylistCovers.key(playlist), playlist.name,
+        "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
+        Icons.Rounded.PlaylistPlay, modifier, onClick,
+    )
 
 @Composable
 private fun SortBar(vm: MusicViewModel) {
@@ -729,7 +679,7 @@ private fun SearchScreen(vm: MusicViewModel) {
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(50),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = MusicColors.Ink,
                 unfocusedTextColor = MusicColors.Ink,
@@ -868,14 +818,19 @@ private fun SettingsRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .heightIn(min = 70.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(MusicColors.GlassHigh, MusicColors.Glass)))
+            .border(1.dp, MusicColors.Hair, RoundedCornerShape(16.dp))
+            .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MusicColors.Glass),
+                .clip(CircleShape)
+                .background(MusicColors.Glass)
+                .border(1.dp, MusicColors.HairStrong, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = null, tint = MusicColors.InkDim, modifier = Modifier.size(20.dp))
@@ -883,7 +838,7 @@ private fun SettingsRow(
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = MusicColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(3.dp))
             Text(subtitle, color = MusicColors.Muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
         Spacer(Modifier.width(10.dp))
@@ -895,9 +850,7 @@ private fun SettingsRow(
 private fun SettingsGroup(title: String, content: @Composable () -> Unit) {
     Column(modifier = Modifier.padding(bottom = 16.dp)) {
         SectionLabel(title, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
-        GlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-            Column { content() }
-        }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     }
 }
 
@@ -919,7 +872,6 @@ private fun SettingsScreen(vm: MusicViewModel) {
             ) {
                 PillButton(vm.settingsFolderAction(), { vm.settingsConnectionAction() }, primary = false)
             }
-            HorizontalDivider(color = MusicColors.Hair, modifier = Modifier.padding(horizontal = 14.dp))
             SettingsRow(
                 icon = Icons.Rounded.Refresh,
                 title = "Refresh library",
@@ -927,7 +879,6 @@ private fun SettingsScreen(vm: MusicViewModel) {
             ) {
                 PillButton("Refresh", { vm.rescan() }, primary = false)
             }
-            HorizontalDivider(color = MusicColors.Hair, modifier = Modifier.padding(horizontal = 14.dp))
             SettingsRow(
                 icon = Icons.Rounded.Lock,
                 title = "Pairing",
@@ -950,7 +901,6 @@ private fun SettingsScreen(vm: MusicViewModel) {
                     primary = false,
                 )
             }
-            HorizontalDivider(color = MusicColors.Hair, modifier = Modifier.padding(horizontal = 14.dp))
             SettingsRow(
                 icon = Icons.Rounded.AccountCircle,
                 title = "Tailscale account",
@@ -987,7 +937,6 @@ private fun SettingsScreen(vm: MusicViewModel) {
                     primary = false,
                 )
             }
-            HorizontalDivider(color = MusicColors.Hair, modifier = Modifier.padding(horizontal = 14.dp))
             SettingsRow(
                 icon = Icons.Rounded.SystemUpdateAlt,
                 title = "Check on launch",
@@ -1005,7 +954,6 @@ private fun SettingsScreen(vm: MusicViewModel) {
                     ),
                 )
             }
-            HorizontalDivider(color = MusicColors.Hair, modifier = Modifier.padding(horizontal = 14.dp))
             SettingsRow(
                 icon = Icons.Rounded.Info,
                 title = "About",
@@ -1052,30 +1000,32 @@ private fun SettingsScreen(vm: MusicViewModel) {
 private fun MiniPlayerBar(vm: MusicViewModel) {
     val track = vm.currentTrack()
     val loading = vm.trackLoading
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MusicColors.Surface)
-            .border(1.dp, MusicColors.Hair, RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
             .navigationBarsPadding()
-            .padding(start = 10.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 8.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(19.dp))
+                .background(Brush.linearGradient(listOf(MusicColors.GlassHigh, MusicColors.Glass)))
+                .border(1.dp, MusicColors.HairStrong, RoundedCornerShape(19.dp))
+                .padding(start = 9.dp, end = 7.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable { vm.showPlayer() }
-                    .padding(vertical = 2.dp),
+                    .clickable { vm.showPlayer() },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Artwork(
                     bitmap = track?.let { vm.coverFor(it.path) },
                     modifier = Modifier.size(42.dp),
-                    corner = 11.dp,
+                    corner = 10.dp,
                     glyphSize = 18.dp,
                 )
                 Spacer(Modifier.width(10.dp))
@@ -1106,6 +1056,17 @@ private fun MiniPlayerBar(vm: MusicViewModel) {
                 }
             }
             if (track != null) {
+                val liked = vm.isFavorite(track.path)
+                MusicIconButton(
+                    if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (liked) "Remove from favorites" else "Add to favorites",
+                    { vm.toggleFavorite() },
+                    tint = if (liked) MusicColors.Heart else MusicColors.InkDim,
+                    background = if (liked) MusicColors.HeartSoft else Color.Transparent,
+                    borderColor = if (liked) MusicColors.HeartBorder else null,
+                    size = 38.dp,
+                    iconSize = 20.dp,
+                )
                 MusicIconButton(Icons.Rounded.QueueMusic, "Show queue", { vm.openQueue() }, tint = MusicColors.InkDim, size = 38.dp, iconSize = 20.dp)
             }
             Box(
