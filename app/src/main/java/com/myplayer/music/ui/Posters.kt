@@ -212,7 +212,7 @@ private fun playlistStyle(key: String): Pair<List<Color>, List<Triple<Float, Flo
 
 /** Square full-bleed card with the title over a dark fade, as on desktop. */
 @Composable
-fun PosterCard(key: String, title: String, subtitle: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+fun PosterCard(key: String, title: String, subtitle: String, icon: ImageVector?, modifier: Modifier, onClick: () -> Unit) {
     Box(
         modifier
             .aspectRatio(1f)
@@ -234,40 +234,42 @@ fun PosterCard(key: String, title: String, subtitle: String, icon: ImageVector, 
                 ),
         )
         Column(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-            val isFavorites = key == "favorites"
-            val isAll = key == "all"
-            Box(
-                Modifier
-                    .size(if (isAll) 52.dp else 44.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            isFavorites -> Brush.linearGradient(
-                                listOf(Color(0xFFFF97BA), Color(0xFFFB4D8A), Color(0xFFD61F2C)),
-                            )
-                            isAll -> Brush.linearGradient(
-                                listOf(Color(0x22FFFFFF), Color(0x11FFFFFF)),
-                            )
-                            else -> Brush.linearGradient(
-                                listOf(Color(0x40FFFFFF), Color(0x1FFFFFFF)),
-                            )
-                        },
+            if (icon != null) {
+                val isFavorites = key == "favorites"
+                val isAll = key == "all"
+                Box(
+                    Modifier
+                        .size(if (isAll) 52.dp else 44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isFavorites -> Brush.linearGradient(
+                                    listOf(Color(0xFFFF97BA), Color(0xFFFB4D8A), Color(0xFFD61F2C)),
+                                )
+                                isAll -> Brush.linearGradient(
+                                    listOf(Color(0x22FFFFFF), Color(0x11FFFFFF)),
+                                )
+                                else -> Brush.linearGradient(
+                                    listOf(Color(0x40FFFFFF), Color(0x1FFFFFFF)),
+                                )
+                            },
+                        )
+                        .then(
+                            if (isFavorites) Modifier.border(1.dp, Color(0x73FFFFFF), CircleShape)
+                            else if (isAll) Modifier
+                            else Modifier.border(1.dp, Color(0x4DFFFFFF), CircleShape),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(if (isAll) 30.dp else 23.dp),
                     )
-                    .then(
-                        if (isFavorites) Modifier.border(1.dp, Color(0x73FFFFFF), CircleShape)
-                        else if (isAll) Modifier
-                        else Modifier.border(1.dp, Color(0x4DFFFFFF), CircleShape),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(if (isAll) 30.dp else 23.dp),
-                )
+                }
+                Spacer(Modifier.height(5.dp))
             }
-            Spacer(Modifier.height(5.dp))
             Text(
                 title,
                 color = Color.White,
