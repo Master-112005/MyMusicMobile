@@ -330,8 +330,31 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
             Spacer(Modifier.height(14.dp))
         }
 
-        // Created playlists come first, above the default All Songs / Favorites cards.
+        // Default collections first (All Songs / Favorites), then created playlists.
         Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ShortcutCard(
+                modifier = Modifier.weight(1f),
+                coverKey = "all",
+                icon = Icons.Rounded.LibraryMusic,
+                title = "All Songs",
+                subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                onClick = { vm.showHome("all") },
+            )
+            ShortcutCard(
+                modifier = Modifier.weight(1f),
+                coverKey = "favorites",
+                icon = Icons.Rounded.Favorite,
+                title = "Favorites",
+                subtitle = "$favoriteCount ${if (favoriteCount == 1) "song" else "songs"}",
+                onClick = { vm.showHome("favorites") },
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
         SectionLabel("PLAYLISTS")
         Spacer(Modifier.height(8.dp))
         if (vm.playlists.isEmpty()) {
@@ -365,31 +388,6 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
                 }
                 Spacer(Modifier.height(12.dp))
             }
-        }
-
-        Spacer(Modifier.height(18.dp))
-
-        // Default collections
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ShortcutCard(
-                modifier = Modifier.weight(1f),
-                coverKey = "all",
-                icon = Icons.Rounded.LibraryMusic,
-                title = "All Songs",
-                subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
-                onClick = { vm.showHome("all") },
-            )
-            ShortcutCard(
-                modifier = Modifier.weight(1f),
-                coverKey = "favorites",
-                icon = Icons.Rounded.Favorite,
-                title = "Favorites",
-                subtitle = "$favoriteCount ${if (favoriteCount == 1) "song" else "songs"}",
-                onClick = { vm.showHome("favorites") },
-            )
         }
 
         Spacer(Modifier.height(12.dp))
