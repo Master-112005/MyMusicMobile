@@ -149,6 +149,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var playlists by mutableStateOf(store.readPlaylists())
         private set
+    @set:JvmName("assignSortMode")
     var sortMode by mutableStateOf(store.readSortMode())
         private set
     var shuffle by mutableStateOf(store.readShuffle())
@@ -157,6 +158,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var muted by mutableStateOf(store.readMuted())
         private set
+    @set:JvmName("assignVolume")
     var volume by mutableStateOf(store.readVolume() ?: 75)
         private set
     var dataRevision by mutableStateOf(0)
@@ -178,6 +180,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     private var searchReturnView = "home"
     private var searchReturnPlaylistId: String? = null
 
+    @set:JvmName("assignSearchQuery")
     var searchQuery by mutableStateOf("")
         private set
     var searchResults by mutableStateOf<List<Track>>(emptyList())
@@ -189,6 +192,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------ dialogs
     var createPlaylistOpen by mutableStateOf(false)
         private set
+    @set:JvmName("assignCreatePlaylistName")
     var createPlaylistName by mutableStateOf("")
         private set
     var addPlaylistDialog by mutableStateOf(AddPlaylistDialogState())

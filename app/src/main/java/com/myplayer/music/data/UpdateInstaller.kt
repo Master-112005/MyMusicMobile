@@ -99,7 +99,7 @@ object UpdateInstaller {
         val manager = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val installed: PackageInfo = manager.getPackageInfo(context.packageName, flags)
-        val archive: PackageInfo? = manager.getPackageArchiveInfo(apk.absolutePath, flags)
+        val archive: PackageInfo = manager.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: throw Blocked("invalid", "the download is not a valid APK")
         if (context.packageName != archive.packageName) {
             throw Blocked("package", "the downloaded file belongs to a different app, not MyMusic")

@@ -132,7 +132,7 @@ class PlaybackService : Service() {
                 description = "Playback controls for MyMusic"
                 setShowBadge(false)
             }
-            manager.createNotificationChannel(channel)
+            manager?.createNotificationChannel(channel)
         }
     }
 
@@ -251,7 +251,7 @@ class PlaybackService : Service() {
         }
         updateSession(current)
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotification())
+        manager?.notify(NOTIFICATION_ID, buildNotification())
     }
 
     companion object {

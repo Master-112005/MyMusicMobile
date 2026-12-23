@@ -4,8 +4,8 @@ plugins {
 }
 
 // The Kotlin-native app version. The release workflow reads these two values.
-val appVersionName = "1.0.7"
-val appVersionCode = 10007
+val appVersionName = "1.0.8"
+val appVersionCode = 10008
 
 val releaseKeystore: String? = System.getenv("MYMUSIC_KEYSTORE")
 
@@ -94,4 +94,24 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+// tsnet-android v0.3.0 is a vendored binary. Fail the build if it ever differs
+// from the SHA-256 published with that release.
+val verifyTsnetAar = tasks.register("verifyTsnetAar") {
+    val aar = layout.projectDirectory.file("libs/tsnet-android-0.3.0.aar").asFile
+    val expected = "35cf82309c50cdf44157d481900492aa50755f111ab9c4ea3380aa176cbb7cae"
+    inputs.file(aar)
+    doLast {
+        val actual = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(aar.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        if (actual != expected) {
+            throw GradleException("tsnet-android AAR SHA-256 mismatch: expected $expected, got $actual")
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(verifyTsnetAar)
 }

@@ -1,0 +1,12 @@
+# Sources must stay UTF-8 (UTF-16 files break the Java compiler and AAPT).
+* text=auto
+*.java text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.xml text eol=lf
+*.properties text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.aar binary
+*.png binary
