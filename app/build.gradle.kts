@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -103,7 +105,7 @@ val verifyTsnetAar = tasks.register("verifyTsnetAar") {
     val expected = "35cf82309c50cdf44157d481900492aa50755f111ab9c4ea3380aa176cbb7cae"
     inputs.file(aar)
     doLast {
-        val actual = java.security.MessageDigest.getInstance("SHA-256")
+        val actual = MessageDigest.getInstance("SHA-256")
             .digest(aar.readBytes())
             .joinToString("") { "%02x".format(it) }
         if (actual != expected) {
@@ -112,6 +114,6 @@ val verifyTsnetAar = tasks.register("verifyTsnetAar") {
     }
 }
 
-tasks.named("preBuild") {
-    dependsOn(verifyTsnetAar)
+tasks.configureEach {
+    if (name == "preBuild") dependsOn(verifyTsnetAar)
 }
