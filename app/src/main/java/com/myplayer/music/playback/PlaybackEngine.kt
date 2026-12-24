@@ -33,11 +33,6 @@ class PlaybackEngine(context: Context) {
 
     var currentUrl: String? = null
         private set
-    var volume: Float = 0.75f
-        set(value) {
-            field = value.coerceIn(0f, 1f)
-            player?.volume = field
-        }
 
     private fun ensurePlayer(): ExoPlayer {
         player?.let { return it }
@@ -50,7 +45,6 @@ class PlaybackEngine(context: Context) {
             true,
         )
         created.setHandleAudioBecomingNoisy(true)
-        created.volume = volume
         created.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) onEnded?.invoke()

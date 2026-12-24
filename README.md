@@ -19,8 +19,17 @@ The app is written natively in Kotlin with Jetpack Compose.
 > The direct media URLs require a HomeTunes server whose `/stream` and `/cover`
 > routes accept `?key=`.
 
-The connection, favorites, playlists, volume and last played song are stored in
-the app's `SharedPreferences`.
+The connection, favorites, playlists and last played song are stored in the
+app's `SharedPreferences`. The player's volume bar controls the phone's media
+volume directly through `AudioManager` (like MyCinema Mobile), so it snaps to
+the device's volume steps and stays in sync with the hardware volume buttons.
+
+On tablets (smallest width 600dp and above) the home screen is a split layout:
+in landscape the library or playlist is on the left and the full player is on
+the right; in portrait the library or playlist is on top and the full player
+runs along the bottom, with the CD/artwork on the left and controls on the
+right. The tablet full-player view puts the artwork on top and the controls
+below. Phones keep the original single-column layout.
 
 ### HomeTunes endpoints used
 
@@ -87,6 +96,7 @@ app/src/main/java/com/myplayer/music/
   data/       HomeTunes client, storage, updates
   playback/   ExoPlayer engine and foreground service
   ui/         Jetpack Compose screens
+  util/       media-volume step scaling
 app/src/test/ unit tests
 app/libs/     tsnet-android AAR
 third_party/  tsnet-android license and notices

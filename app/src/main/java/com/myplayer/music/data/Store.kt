@@ -138,14 +138,6 @@ class Store(context: Context) : KeyValueStorage {
 
     fun saveRepeatMode(mode: String) = setItem(KEY_REPEAT_MODE, mode)
 
-    fun readMuted(): Boolean = getItem(KEY_MUTED) == "true"
-
-    fun saveMuted(muted: Boolean) = setItem(KEY_MUTED, muted.toString())
-
-    fun readVolume(): Int? = getItem(KEY_VOLUME)?.toFloatOrNull()?.toInt()?.coerceIn(0, 100)
-
-    fun saveVolume(volume: Int) = setItem(KEY_VOLUME, volume.toString())
-
     fun readLastPlayedTrack(): String? = getItem(KEY_LAST_TRACK)?.takeIf { it.isNotBlank() }
 
     fun saveLastPlayedTrack(path: String?) {
@@ -247,8 +239,6 @@ class Store(context: Context) : KeyValueStorage {
         const val KEY_SORT_MODE = "musicSortMode"
         const val KEY_SHUFFLE = "shuffle"
         const val KEY_REPEAT_MODE = "repeatMode"
-        const val KEY_MUTED = "muted"
-        const val KEY_VOLUME = "volume"
         const val KEY_LAST_TRACK = "lastPlayedTrack"
         const val KEY_LAST_POSITION = "lastPlayedPosition"
         const val KEY_PLAYBACK_SOURCE = "playbackSource"

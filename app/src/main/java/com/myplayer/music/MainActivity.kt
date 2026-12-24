@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -29,6 +30,7 @@ import com.myplayer.music.ui.MusicDialogs
 import com.myplayer.music.ui.MusicTheme
 import com.myplayer.music.ui.PairingScreen
 import com.myplayer.music.ui.PlayerScreen
+import com.myplayer.music.ui.TabletHome
 import com.myplayer.music.ui.ToastHost
 import com.myplayer.music.ui.UpdateSheet
 
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
         setContent {
             MusicTheme {
+                val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 600
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -63,6 +66,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     when {
                         viewModel.pairing.visible -> PairingScreen(viewModel)
+                        isTablet && !viewModel.playerOpen -> TabletHome(viewModel)
                         viewModel.playerOpen -> PlayerScreen(viewModel)
                         else -> MainHome(viewModel)
                     }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -91,14 +91,14 @@ import com.myplayer.music.data.PlaylistCovers
 import com.myplayer.music.data.Track
 
 @Composable
-fun MainHome(vm: MusicViewModel) {
+fun MainHome(vm: MusicViewModel, embedded: Boolean = false) {
     // Recommendations start hidden; the top-bar button shows or hides them.
     var recommendationsOpen by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MusicColors.Background)
-            .statusBarsPadding(),
+            .then(if (embedded) Modifier else Modifier.statusBarsPadding()),
     ) {
         HomeTopBar(
             vm = vm,
@@ -117,7 +117,7 @@ fun MainHome(vm: MusicViewModel) {
                 else -> HomeOverview(vm, showRecommendations = recommendationsOpen)
             }
         }
-        MiniPlayerBar(vm)
+        if (!embedded) MiniPlayerBar(vm)
     }
 }
 
@@ -370,22 +370,30 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
                 }
             }
         } else {
-            val columns = if (LocalConfiguration.current.screenWidthDp >= 600) 4 else 2
-            for (row in vm.playlists.chunked(columns)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    for (playlist in row) {
-                        PlaylistCard(
-                            playlist = playlist,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.showHome("playlist", playlist.id) },
-                        )
-                    }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val columns = when {
+                    maxWidth >= 860.dp -> 4
+                    maxWidth >= 540.dp -> 3
+                    else -> 2
                 }
-                Spacer(Modifier.height(12.dp))
+                Column {
+                    for (row in vm.playlists.chunked(columns)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            for (playlist in row) {
+                                PlaylistCard(
+                                    playlist = playlist,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.showHome("playlist", playlist.id) },
+                                )
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
             }
         }
 

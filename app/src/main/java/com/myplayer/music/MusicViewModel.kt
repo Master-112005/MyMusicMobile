@@ -3,6 +3,7 @@ package com.myplayer.music
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -29,6 +30,7 @@ import com.myplayer.music.data.UpdateInstaller
 import com.myplayer.music.data.UpdateRepository
 import com.myplayer.music.playback.PlaybackCommandRouter
 import com.myplayer.music.playback.PlaybackService
+import com.myplayer.music.util.VolumeScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -156,10 +158,17 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var repeatMode by mutableStateOf(store.readRepeatMode())
         private set
-    var muted by mutableStateOf(store.readMuted())
+    private val audioManager: AudioManager = app.getSystemService(AudioManager::class.java)
+    private val streamMin = audioManager.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+    private val streamMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    private var lastAudibleVolume = 50
+
+    // These mirror the phone's real media volume, so the player bar stays in
+    // sync with the hardware volume buttons and other apps.
+    var muted by mutableStateOf(false)
         private set
     @set:JvmName("assignVolume")
-    var volume by mutableStateOf(store.readVolume() ?: 75)
+    var volume by mutableStateOf(75)
         private set
     var dataRevision by mutableStateOf(0)
         private set
@@ -279,7 +288,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         tracksProviderBridge()
-        engine.volume = if (muted) 0f else volume / 100f
+        refreshDeviceVolume()
         installEngineCallbacks()
         registerMediaCommands()
         observeAppEvents()
@@ -1760,23 +1769,34 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         seekTo((total * fraction.coerceIn(0f, 1f)).toLong())
     }
 
+    /** Reads the phone's actual media volume so the bar follows the hardware keys. */
+    fun refreshDeviceVolume() {
+        val actual = runCatching { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) }
+            .getOrNull()
+            ?.coerceIn(streamMin, streamMax)
+            ?: return
+        applyDeviceVolume(VolumeScale.percent(actual, streamMin, streamMax))
+    }
+
+    private fun applyDeviceVolume(percent: Int) {
+        volume = percent
+        muted = percent == 0
+        if (percent > 0) lastAudibleVolume = percent
+    }
+
+    /** Sets the phone's real media volume; the bar snaps to the device's steps. */
     fun setVolume(value: Int) {
-        val next = value.coerceIn(0, 100)
-        volume = next
-        store.saveVolume(next)
-        if (muted) {
-            muted = false
-            store.saveMuted(false)
-        }
-        engine.volume = next / 100f
+        val index = VolumeScale.index(value.coerceIn(0, 100), streamMin, streamMax)
+        val ok = runCatching {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0)
+        }.isSuccess
+        if (!ok) return
+        applyDeviceVolume(VolumeScale.percent(index, streamMin, streamMax))
     }
 
     fun toggleMute() {
-        val next = !muted
-        muted = next
-        store.saveMuted(next)
-        engine.volume = if (next) 0f else volume / 100f
-        showToast(if (next) "Muted" else "Unmuted", 1400)
+        setVolume(if (muted) lastAudibleVolume.coerceAtLeast(1) else 0)
+        showToast(if (muted) "Muted" else "Unmuted", 1400)
     }
 
     // ------------------------------------------------------------ queue operations
