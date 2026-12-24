@@ -28,14 +28,15 @@ On tablets (smallest width 600dp and above) the home screen is a split
 layout: in landscape the library or playlist takes 65% on the left and the
 player sits in a rounded vertical card on the right (35%); in portrait the
 library or playlist takes 70% on top and the player sits in a rounded
-horizontal card along the bottom (30%), with artwork and controls balanced
-across the middle. Shortcut and playlist cards share one grid so every card has
-the same square size and shape. The tablet full-player view uses equal gaps to
-the edges: in portrait the artwork and controls are centred vertically with
-the controls right below the artwork, and in landscape the artwork is on the
-left and the controls are on the right. The expand button on the artwork's
-top-right opens the full-player view. Phones keep the original single-column
-layout.
+horizontal card along the bottom (30%), with the artwork and controls
+balanced across the middle and equal visible gaps on the left and right.
+Shortcut and playlist cards share one grid so every card has the same square
+size and shape. The tablet full-player view uses equal gaps to the edges: in
+portrait the artwork and controls are centred vertically with the controls
+right below the artwork, and in landscape the artwork is on the left and the
+controls are on the right, balanced on both sides. The expand button on the
+artwork's top-right opens the full-player view. Phones keep the original
+single-column layout.
 
 ### HomeTunes endpoints used
 

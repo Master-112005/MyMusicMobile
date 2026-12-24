@@ -314,12 +314,27 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
         ) {
             val gap = 28.dp
             if (maxWidth >= maxHeight) {
-                // Horizontal full player: artwork left, controls right, with
-                // the same gap on every edge and between the two columns.
+                // Horizontal full player: artwork left, controls right. The
+                // cover sits artPadding inside its disc, so reserve the same
+                // inset on the right; the visible cover and controls then have
+                // equal gaps to the left and right edges.
+                val innerHeight = (maxHeight - gap * 2).coerceAtLeast(0.dp)
+                val columnWidth = ((maxWidth - gap * 3) / 2).coerceAtLeast(0.dp)
+                val predictedSide = minOf(columnWidth, innerHeight).coerceAtMost(440.dp)
+                val artPadding = (predictedSide * 0.15f).coerceIn(20.dp, 48.dp)
+                val predictedControls = minOf(columnWidth, 430.dp)
+                val trailingInset = (
+                    artPadding + (predictedControls - predictedSide) / 2
+                ).coerceAtLeast(0.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(gap),
+                        .padding(
+                            start = gap,
+                            top = gap,
+                            end = gap + trailingInset,
+                            bottom = gap,
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -515,8 +530,10 @@ internal fun TabletPlayerPanel(
                 )
             }
         } else {
-            // Horizontal card: CD/artwork left and controls right, centred as
-            // one balanced group so neither side has a large empty gap.
+            // Horizontal card: CD/artwork left and controls right. The bright
+            // cover sits artPadding inside its disc, so reserve that inset on
+            // the right as well; the visible cover and controls then have the
+            // same gap to the left and right card edges.
             val padH = if (compact) 16.dp else 24.dp
             val padV = if (compact) 8.dp else 16.dp
             val itemGap = if (compact) 16.dp else 24.dp
@@ -524,15 +541,21 @@ internal fun TabletPlayerPanel(
             val availableHeight = (maxHeight - padV * 2).coerceAtLeast(0.dp)
             val controlsMax = if (compact) 340.dp else 400.dp
             val side = minOf(availableHeight, availableWidth * 0.42f).coerceAtMost(440.dp)
-            val controlsWidth = (availableWidth - side - itemGap).coerceIn(0.dp, controlsMax)
+            val artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp)
+            val controlsWidth = (availableWidth - side - itemGap - artPadding)
+                .coerceIn(0.dp, controlsMax)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = padH, vertical = padV),
+                    .padding(
+                        start = padH,
+                        top = padV,
+                        end = padH + artPadding,
+                        bottom = padV,
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(itemGap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp)
                 Box(modifier = Modifier.size(side)) {
                     ArtworkBlock(
                         vm = vm,
