@@ -114,7 +114,7 @@ fun MainHome(vm: MusicViewModel, embedded: Boolean = false) {
                 "search" -> SearchScreen(vm)
                 "queue" -> QueueScreen(vm)
                 "settings" -> SettingsScreen(vm)
-                else -> HomeOverview(vm, showRecommendations = recommendationsOpen)
+                else -> HomeOverview(vm, showRecommendations = recommendationsOpen, tabletLayout = embedded)
             }
         }
         if (!embedded) MiniPlayerBar(vm)
@@ -235,7 +235,7 @@ private fun UpdateBar(vm: MusicViewModel) {
 }
 
 @Composable
-private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
+private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean, tabletLayout: Boolean = false) {
     val tracks = vm.tracks
     val favoriteCount = tracks.count { vm.favorites.contains(it.path) }
     Column(
@@ -334,64 +334,70 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
         Spacer(Modifier.height(4.dp))
         SectionLabel("PLAYLISTS")
         Spacer(Modifier.height(8.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ShortcutCard(
-                modifier = Modifier.weight(1f),
-                coverKey = "all",
-                icon = Icons.Rounded.LibraryMusic,
-                title = "All Songs",
-                subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
-                onClick = { vm.showHome("all") },
-            )
-            ShortcutCard(
-                modifier = Modifier.weight(1f),
-                coverKey = "favorites",
-                icon = Icons.Rounded.Favorite,
-                title = "Favorites",
-                subtitle = "$favoriteCount ${if (favoriteCount == 1) "song" else "songs"}",
-                onClick = { vm.showHome("favorites") },
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        if (vm.playlists.isEmpty()) {
-            GlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(16.dp)) {
-                Column {
-                    Text("No playlists yet", color = MusicColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Tap + in the top bar to create a playlist and group songs from your HomeTunes library.",
-                        color = MusicColors.Muted,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
-                    )
-                }
-            }
+        if (tabletLayout) {
+            // Tablet: shortcuts and playlists share one grid so every card has
+            // the same size and shape.
+            TabletPlaylistGrid(vm, tracks.size, favoriteCount)
         } else {
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val columns = when {
-                    maxWidth >= 860.dp -> 4
-                    maxWidth >= 540.dp -> 3
-                    else -> 2
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ShortcutCard(
+                    modifier = Modifier.weight(1f),
+                    coverKey = "all",
+                    icon = Icons.Rounded.LibraryMusic,
+                    title = "All Songs",
+                    subtitle = "${tracks.size} ${if (tracks.size == 1) "song" else "songs"}",
+                    onClick = { vm.showHome("all") },
+                )
+                ShortcutCard(
+                    modifier = Modifier.weight(1f),
+                    coverKey = "favorites",
+                    icon = Icons.Rounded.Favorite,
+                    title = "Favorites",
+                    subtitle = "$favoriteCount ${if (favoriteCount == 1) "song" else "songs"}",
+                    onClick = { vm.showHome("favorites") },
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            if (vm.playlists.isEmpty()) {
+                GlassCard(modifier = Modifier.fillMaxWidth(), padding = PaddingValues(16.dp)) {
+                    Column {
+                        Text("No playlists yet", color = MusicColors.Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Tap + in the top bar to create a playlist and group songs from your HomeTunes library.",
+                            color = MusicColors.Muted,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
                 }
-                Column {
-                    for (row in vm.playlists.chunked(columns)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            for (playlist in row) {
-                                PlaylistCard(
-                                    playlist = playlist,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { vm.showHome("playlist", playlist.id) },
-                                )
+            } else {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val columns = when {
+                        maxWidth >= 860.dp -> 4
+                        maxWidth >= 540.dp -> 3
+                        else -> 2
+                    }
+                    Column {
+                        for (row in vm.playlists.chunked(columns)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                for (playlist in row) {
+                                    PlaylistCard(
+                                        playlist = playlist,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { vm.showHome("playlist", playlist.id) },
+                                    )
+                                }
+                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                            Spacer(Modifier.height(12.dp))
                         }
-                        Spacer(Modifier.height(12.dp))
                     }
                 }
             }
@@ -446,6 +452,78 @@ private fun PlaylistCard(playlist: Playlist, modifier: Modifier = Modifier, onCl
         modifier = modifier,
         onClick = onClick,
     )
+
+private data class PosterGridItem(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector?,
+    val onClick: () -> Unit,
+)
+
+/** Tablet grid: shortcuts and playlists are equal-sized square cards. */
+@Composable
+private fun TabletPlaylistGrid(vm: MusicViewModel, songCount: Int, favoriteCount: Int) {
+    val items = buildList {
+        add(
+            PosterGridItem(
+                key = "all",
+                title = "All Songs",
+                subtitle = "$songCount ${if (songCount == 1) "song" else "songs"}",
+                icon = Icons.Rounded.LibraryMusic,
+                onClick = { vm.showHome("all") },
+            ),
+        )
+        add(
+            PosterGridItem(
+                key = "favorites",
+                title = "Favorites",
+                subtitle = "$favoriteCount ${if (favoriteCount == 1) "song" else "songs"}",
+                icon = Icons.Rounded.Favorite,
+                onClick = { vm.showHome("favorites") },
+            ),
+        )
+        for (playlist in vm.playlists) {
+            add(
+                PosterGridItem(
+                    key = PlaylistCovers.key(playlist),
+                    title = playlist.name,
+                    subtitle = "${playlist.tracks.size} ${if (playlist.tracks.size == 1) "song" else "songs"}",
+                    icon = null,
+                    onClick = { vm.showHome("playlist", playlist.id) },
+                ),
+            )
+        }
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = when {
+            maxWidth >= 860.dp -> 4
+            maxWidth >= 540.dp -> 3
+            else -> 2
+        }
+        Column {
+            for (row in items.chunked(columns)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    for (item in row) {
+                        PosterCard(
+                            key = item.key,
+                            title = item.title,
+                            subtitle = item.subtitle,
+                            icon = item.icon,
+                            modifier = Modifier.weight(1f),
+                            onClick = item.onClick,
+                        )
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
 
 @Composable
 private fun SortBar(vm: MusicViewModel) {

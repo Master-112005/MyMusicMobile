@@ -24,15 +24,16 @@ app's `SharedPreferences`. The player's volume bar controls the phone's media
 volume directly through `AudioManager` (like MyCinema Mobile), so it snaps to
 the device's volume steps and stays in sync with the hardware volume buttons.
 
-On tablets (smallest width 600dp and above) the home screen is a split layout:
-in landscape the library or playlist is on the left and the full player is on
-the right, with the CD/artwork on top and the controls below; in portrait the
-library or playlist is on top and the full player runs along the bottom, with
-the CD/artwork on the left and the controls on the right. The tablet full-player
-view puts the artwork on top with narrower controls below in portrait, and the
-artwork on the left with compact controls on the right in landscape. The expand
-button on the artwork's top-right opens the full-player view. Phones keep the
-original single-column layout.
+On tablets (smallest width 600dp and above) the home screen is a 70/30 split
+layout: in landscape the library or playlist takes 70% on the left and the
+player sits in a rounded vertical card on the right (30%); in portrait the
+library or playlist takes 70% on top and the player sits in a rounded
+horizontal card along the bottom (30%). Shortcut and playlist cards share one
+grid so every card has the same square size and shape. The tablet full-player
+view uses equal gaps to the edges: in portrait the artwork sits on top with
+the controls directly below it, and in landscape the controls are on the left
+and the artwork is on the right. The expand button on the artwork's top-right
+opens the full-player view. Phones keep the original single-column layout.
 
 ### HomeTunes endpoints used
 

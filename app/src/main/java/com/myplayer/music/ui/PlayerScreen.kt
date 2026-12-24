@@ -312,33 +312,20 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
+            val gap = 28.dp
             if (maxWidth >= maxHeight) {
-                // Horizontal full player: CD/artwork left, smaller controls right.
+                // Horizontal full player: controls left, artwork right, with
+                // the same gap on every edge and between the two columns.
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 32.dp, vertical = 12.dp),
+                        .padding(gap),
+                    horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
-                        ArtworkBlock(
-                            vm = vm,
-                            track = meta.track,
-                            loading = vm.trackLoading,
-                            modifier = Modifier.size(side),
-                            artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(28.dp))
                     Box(
                         modifier = Modifier
-                            .weight(0.72f)
+                            .weight(1f)
                             .fillMaxHeight(),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -352,20 +339,10 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
                                 .verticalScroll(rememberScrollState()),
                         )
                     }
-                }
-            } else {
-                // Vertical full player: artwork on top, narrower controls below.
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .fillMaxHeight(),
                         contentAlignment = Alignment.Center,
                     ) {
                         val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
@@ -377,14 +354,33 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
                             artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
                         )
                     }
+                }
+            } else {
+                // Vertical full player: artwork on top with the controls right
+                // below it, inset by the same gap on every edge.
+                val side = minOf(maxWidth - gap * 2, maxHeight * 0.52f).coerceAtMost(440.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(gap)
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    ArtworkBlock(
+                        vm = vm,
+                        track = meta.track,
+                        loading = vm.trackLoading,
+                        modifier = Modifier.size(side),
+                        artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
+                    )
+                    Spacer(Modifier.height(gap))
                     PlayerControls(
                         vm = vm,
                         meta = meta,
                         compact = false,
                         modifier = Modifier
                             .widthIn(max = 500.dp)
-                            .fillMaxWidth()
-                            .padding(bottom = 20.dp),
+                            .fillMaxWidth(),
                     )
                 }
             }

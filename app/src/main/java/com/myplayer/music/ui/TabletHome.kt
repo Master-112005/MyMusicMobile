@@ -1,6 +1,7 @@
 package com.myplayer.music.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -8,19 +9,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.myplayer.music.MusicViewModel
 
+private val TabletHomeGap = 16.dp
+private val TabletPlayerShape = RoundedCornerShape(24.dp)
+
 /**
- * Tablet-only split home. Landscape keeps the library or playlist on the left
- * and the full player on the right; portrait puts the library or playlist on
- * top and the full player along the bottom. Phones keep the original layout.
+ * Tablet-only split home. Landscape puts the library or playlist on the left
+ * (70%) and the full player in a rounded vertical card on the right (30%);
+ * portrait puts the library or playlist on top (70%) and the full player in a
+ * rounded horizontal card along the bottom (30%). Phones keep the original
+ * layout.
  */
 @Composable
 fun TabletHome(vm: MusicViewModel) {
@@ -32,53 +39,54 @@ fun TabletHome(vm: MusicViewModel) {
             .navigationBarsPadding(),
     ) {
         if (maxWidth >= maxHeight) {
-            // Landscape: home / playlist view left, full player right.
+            // Landscape: 70% home / 30% rounded vertical player card.
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .weight(0.82f)
+                        .weight(0.7f)
                         .fillMaxHeight(),
                 ) {
                     MainHome(vm, embedded = true)
                 }
                 Box(
                     modifier = Modifier
-                        .width(1.dp)
+                        .weight(0.3f)
                         .fillMaxHeight()
-                        .background(MusicColors.Hair),
-                )
-                TabletPlayerPanel(
-                    vm = vm,
-                    stacked = true,
-                    modifier = Modifier
-                        .weight(1.18f)
-                        .fillMaxHeight(),
-                )
+                        .padding(TabletHomeGap)
+                        .clip(TabletPlayerShape)
+                        .border(1.dp, MusicColors.Hair, TabletPlayerShape),
+                ) {
+                    TabletPlayerPanel(
+                        vm = vm,
+                        stacked = true,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         } else {
-            // Portrait: playlist cards / playlist view on top, full player below.
-            val panelHeight = (maxHeight * 0.42f).coerceIn(320.dp, 440.dp)
+            // Portrait: 70% home / 30% rounded horizontal player card.
             Column(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.7f)
                         .fillMaxWidth(),
                 ) {
                     MainHome(vm, embedded = true)
                 }
                 Box(
                     modifier = Modifier
+                        .weight(0.3f)
                         .fillMaxWidth()
-                        .height(1.dp)
-                        .background(MusicColors.Hair),
-                )
-                TabletPlayerPanel(
-                    vm = vm,
-                    stacked = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(panelHeight),
-                )
+                        .padding(TabletHomeGap)
+                        .clip(TabletPlayerShape)
+                        .border(1.dp, MusicColors.Hair, TabletPlayerShape),
+                ) {
+                    TabletPlayerPanel(
+                        vm = vm,
+                        stacked = false,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
         }
     }
