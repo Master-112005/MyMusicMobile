@@ -297,8 +297,9 @@ private fun HomeOverview(vm: MusicViewModel, showRecommendations: Boolean) {
                                     .clickable { vm.playRecommendedTrack(track.path) }
                                     .padding(bottom = 4.dp),
                             ) {
-                                Artwork(
-                                    bitmap = vm.coverFor(track.path),
+                                TrackArtwork(
+                                    vm = vm,
+                                    track = track,
                                     modifier = Modifier.size(122.dp),
                                     corner = 14.dp,
                                     glyphSize = 32.dp,
@@ -1037,8 +1038,9 @@ private fun MiniPlayerBar(vm: MusicViewModel) {
                     .clickable { vm.showPlayer() },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Artwork(
-                    bitmap = track?.let { vm.coverFor(it.path) },
+                TrackArtwork(
+                    vm = vm,
+                    track = track,
                     modifier = Modifier.size(42.dp),
                     corner = 10.dp,
                     glyphSize = 18.dp,

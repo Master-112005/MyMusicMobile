@@ -40,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -200,6 +201,34 @@ fun Artwork(
             )
         }
     }
+}
+
+/**
+ * Track cover that requests the embedded artwork as soon as it is composed, so
+ * song rows and recommendation cards show their cover before the song is
+ * played. [MusicViewModel.loadCover] deduplicates and caches requests.
+ */
+@Composable
+fun TrackArtwork(
+    vm: MusicViewModel,
+    track: Track?,
+    modifier: Modifier = Modifier,
+    corner: Dp = 14.dp,
+    glyphSize: Dp = 30.dp,
+    glyphTint: Color = MusicColors.Muted,
+) {
+    if (track != null) {
+        LaunchedEffect(track.path, track.hasCover) {
+            vm.loadCover(track)
+        }
+    }
+    Artwork(
+        bitmap = track?.let { vm.coverFor(it.path) },
+        modifier = modifier,
+        corner = corner,
+        glyphSize = glyphSize,
+        glyphTint = glyphTint,
+    )
 }
 
 @Composable
@@ -415,8 +444,9 @@ fun TrackRow(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Artwork(
-                bitmap = vm.coverFor(track.path),
+            TrackArtwork(
+                vm = vm,
+                track = track,
                 modifier = Modifier.size(46.dp),
                 corner = 12.dp,
                 glyphSize = 20.dp,

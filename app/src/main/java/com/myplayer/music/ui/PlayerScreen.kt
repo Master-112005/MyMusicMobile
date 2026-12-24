@@ -280,8 +280,9 @@ private fun ArtworkBlock(
             playing = vm.isPlaying && vm.currentIndex >= 0,
             modifier = Modifier.matchParentSize(),
         )
-        Artwork(
-            bitmap = track?.let { vm.coverFor(it.path) },
+        TrackArtwork(
+            vm = vm,
+            track = track,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(48.dp),

@@ -2601,8 +2601,16 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         scope.launch {
             val bytes = client.fetchCover(url)
             if (generation != artworkGeneration) return@launch
-            if (bytes == null) return@launch
-            val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull() ?: return@launch
+            if (bytes == null) {
+                // Allow a later row composition to retry a failed or timed-out fetch.
+                coverAttempted.remove(track.path)
+                return@launch
+            }
+            val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
+            if (bitmap == null) {
+                coverAttempted.remove(track.path)
+                return@launch
+            }
             coverBitmaps[track.path] = bitmap
             covers[track.path] = bitmap.asImageBitmap()
             syncNotification()
