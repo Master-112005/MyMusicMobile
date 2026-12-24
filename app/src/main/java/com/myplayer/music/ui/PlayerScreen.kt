@@ -292,7 +292,7 @@ private fun PlayerTopBar(vm: MusicViewModel) {
     }
 }
 
-/** Tablet full-player view: CD/artwork at the top, controls at the bottom. */
+/** Tablet full-player view. */
 @Composable
 private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
     Column(
@@ -307,65 +307,153 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
             .navigationBarsPadding(),
     ) {
         PlayerTopBar(vm)
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .fillMaxWidth(),
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
-                ArtworkBlock(
-                    vm = vm,
-                    track = meta.track,
-                    loading = vm.trackLoading,
-                    modifier = Modifier.size(side),
-                    artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                PlayerInfoRow(meta.eyebrow, meta.countLabel)
-                TrackTitleRow(
-                    title = meta.title,
-                    artist = meta.artist,
-                    favorite = meta.favorite,
-                    onFavorite = { vm.toggleFavorite() },
-                    onAddToPlaylist = {
-                        if (meta.track != null) vm.addTrackToPlaylist(meta.track.path)
-                        else vm.showToast("Play a song before adding it to a playlist")
-                    },
-                )
-                Spacer(Modifier.height(8.dp))
-                SeekSection(vm, meta.track?.path)
-                Spacer(Modifier.height(10.dp))
-                TransportRow(vm)
-                Spacer(Modifier.height(12.dp))
-                VolumeRow(vm)
+            if (maxWidth >= maxHeight) {
+                // Horizontal full player: CD/artwork left, smaller controls right.
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 32.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
+                        ArtworkBlock(
+                            vm = vm,
+                            track = meta.track,
+                            loading = vm.trackLoading,
+                            modifier = Modifier.size(side),
+                            artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(28.dp))
+                    Box(
+                        modifier = Modifier
+                            .weight(0.72f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PlayerControls(
+                            vm = vm,
+                            meta = meta,
+                            compact = true,
+                            modifier = Modifier
+                                .widthIn(max = 430.dp)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+            } else {
+                // Vertical full player: artwork on top, narrower controls below.
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
+                        ArtworkBlock(
+                            vm = vm,
+                            track = meta.track,
+                            loading = vm.trackLoading,
+                            modifier = Modifier.size(side),
+                            artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
+                        )
+                    }
+                    PlayerControls(
+                        vm = vm,
+                        meta = meta,
+                        compact = false,
+                        modifier = Modifier
+                            .widthIn(max = 500.dp)
+                            .fillMaxWidth()
+                            .padding(bottom = 20.dp),
+                    )
+                }
             }
         }
     }
 }
 
+@Composable
+private fun PlayerControls(
+    vm: MusicViewModel,
+    meta: PlayerMeta,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        PlayerInfoRow(meta.eyebrow, meta.countLabel)
+        TrackTitleRow(
+            title = meta.title,
+            artist = meta.artist,
+            favorite = meta.favorite,
+            onFavorite = { vm.toggleFavorite() },
+            onAddToPlaylist = {
+                if (meta.track != null) vm.addTrackToPlaylist(meta.track.path)
+                else vm.showToast("Play a song before adding it to a playlist")
+            },
+            compact = compact,
+        )
+        Spacer(Modifier.height(if (compact) 6.dp else 8.dp))
+        SeekSection(vm, meta.track?.path)
+        Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
+        TransportRow(vm, compact = compact)
+        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+        VolumeRow(vm)
+    }
+}
+
+@Composable
+private fun OpenFullPlayerButton(
+    onClick: () -> Unit,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    MusicIconButton(
+        icon = Icons.Rounded.OpenInFull,
+        contentDescription = "Open full player",
+        onClick = onClick,
+        modifier = modifier,
+        tint = MusicColors.Ink,
+        background = MusicColors.GlassHigh,
+        borderColor = MusicColors.HairStrong,
+        size = if (compact) 32.dp else 38.dp,
+        iconSize = if (compact) 16.dp else 19.dp,
+    )
+}
+
 /**
- * Full player embedded in the tablet split layout: CD/artwork on the left and
- * the controls on the right. Shown on the right in landscape and along the
- * bottom in portrait.
+ * Full player embedded in the tablet split layout. Landscape home stacks the
+ * artwork on top of the controls on the right; portrait home puts the artwork
+ * on the left and the controls on the right along the bottom.
  */
 @Composable
-internal fun TabletPlayerPanel(vm: MusicViewModel, modifier: Modifier = Modifier) {
+internal fun TabletPlayerPanel(
+    vm: MusicViewModel,
+    stacked: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val meta = playerMeta(vm)
     VolumeSync(vm)
     BoxWithConstraints(
@@ -375,72 +463,105 @@ internal fun TabletPlayerPanel(vm: MusicViewModel, modifier: Modifier = Modifier
             ),
         ),
     ) {
-        val compact = maxWidth < 620.dp || maxHeight < 380.dp
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    horizontal = if (compact) 16.dp else 24.dp,
-                    vertical = if (compact) 8.dp else 16.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .weight(0.9f)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.Center,
-            ) {
-                val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
-                ArtworkBlock(
-                    vm = vm,
-                    track = meta.track,
-                    loading = vm.trackLoading,
-                    modifier = Modifier.size(side),
-                    artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp),
-                )
-            }
-            Spacer(Modifier.width(if (compact) 12.dp else 20.dp))
+        val compact = maxWidth < 700.dp || maxHeight < 380.dp
+        if (stacked) {
+            // Horizontal home: artwork on top, smaller controls below.
             Column(
                 modifier = Modifier
-                    .weight(1.1f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.Center,
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (compact) 16.dp else 24.dp,
+                        vertical = if (compact) 10.dp else 16.dp,
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    PlayerInfoRow(meta.eyebrow, meta.countLabel) {
-                        MusicIconButton(
-                            icon = Icons.Rounded.OpenInFull,
-                            contentDescription = "Open full player",
+                    val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
+                    val artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp)
+                    Box(modifier = Modifier.size(side)) {
+                        ArtworkBlock(
+                            vm = vm,
+                            track = meta.track,
+                            loading = vm.trackLoading,
+                            modifier = Modifier.fillMaxSize(),
+                            artPadding = artPadding,
+                        )
+                        OpenFullPlayerButton(
                             onClick = { vm.showPlayer() },
-                            tint = MusicColors.InkDim,
-                            background = MusicColors.Glass,
-                            size = if (compact) 28.dp else 32.dp,
-                            iconSize = if (compact) 15.dp else 17.dp,
+                            compact = compact,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(artPadding + (if (compact) 6.dp else 8.dp)),
                         )
                     }
-                    TrackTitleRow(
-                        title = meta.title,
-                        artist = meta.artist,
-                        favorite = meta.favorite,
-                        onFavorite = { vm.toggleFavorite() },
-                        onAddToPlaylist = {
-                            if (meta.track != null) vm.addTrackToPlaylist(meta.track.path)
-                            else vm.showToast("Play a song before adding it to a playlist")
-                        },
+                }
+                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                PlayerControls(
+                    vm = vm,
+                    meta = meta,
+                    compact = true,
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(),
+                )
+            }
+        } else {
+            // Vertical home: CD/artwork left, narrower controls right.
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (compact) 16.dp else 24.dp,
+                        vertical = if (compact) 8.dp else 16.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
+                    val artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp)
+                    Box(modifier = Modifier.size(side)) {
+                        ArtworkBlock(
+                            vm = vm,
+                            track = meta.track,
+                            loading = vm.trackLoading,
+                            modifier = Modifier.fillMaxSize(),
+                            artPadding = artPadding,
+                        )
+                        OpenFullPlayerButton(
+                            onClick = { vm.showPlayer() },
+                            compact = compact,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(artPadding + (if (compact) 6.dp else 8.dp)),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(if (compact) 12.dp else 20.dp))
+                Box(
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PlayerControls(
+                        vm = vm,
+                        meta = meta,
                         compact = compact,
+                        modifier = Modifier
+                            .widthIn(max = 360.dp)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
                     )
-                    Spacer(Modifier.height(6.dp))
-                    SeekSection(vm, meta.track?.path)
-                    Spacer(Modifier.height(8.dp))
-                    TransportRow(vm, compact = compact)
-                    Spacer(Modifier.height(8.dp))
-                    VolumeRow(vm)
                 }
             }
         }
@@ -448,11 +569,7 @@ internal fun TabletPlayerPanel(vm: MusicViewModel, modifier: Modifier = Modifier
 }
 
 @Composable
-private fun PlayerInfoRow(
-    eyebrow: String,
-    countLabel: String,
-    trailing: (@Composable () -> Unit)? = null,
-) {
+private fun PlayerInfoRow(eyebrow: String, countLabel: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -476,10 +593,6 @@ private fun PlayerInfoRow(
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 1.4.sp,
         )
-        if (trailing != null) {
-            Spacer(Modifier.width(8.dp))
-            trailing()
-        }
     }
 }
 

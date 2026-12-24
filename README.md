@@ -26,10 +26,13 @@ the device's volume steps and stays in sync with the hardware volume buttons.
 
 On tablets (smallest width 600dp and above) the home screen is a split layout:
 in landscape the library or playlist is on the left and the full player is on
-the right; in portrait the library or playlist is on top and the full player
-runs along the bottom, with the CD/artwork on the left and controls on the
-right. The tablet full-player view puts the artwork on top and the controls
-below. Phones keep the original single-column layout.
+the right, with the CD/artwork on top and the controls below; in portrait the
+library or playlist is on top and the full player runs along the bottom, with
+the CD/artwork on the left and the controls on the right. The tablet full-player
+view puts the artwork on top with narrower controls below in portrait, and the
+artwork on the left with compact controls on the right in landscape. The expand
+button on the artwork's top-right opens the full-player view. Phones keep the
+original single-column layout.
 
 ### HomeTunes endpoints used
 

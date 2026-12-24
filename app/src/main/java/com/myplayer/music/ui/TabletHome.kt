@@ -49,6 +49,7 @@ fun TabletHome(vm: MusicViewModel) {
                 )
                 TabletPlayerPanel(
                     vm = vm,
+                    stacked = true,
                     modifier = Modifier
                         .weight(1.18f)
                         .fillMaxHeight(),
@@ -73,6 +74,7 @@ fun TabletHome(vm: MusicViewModel) {
                 )
                 TabletPlayerPanel(
                     vm = vm,
+                    stacked = false,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(panelHeight),
