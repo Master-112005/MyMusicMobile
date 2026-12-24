@@ -314,7 +314,7 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
         ) {
             val gap = 28.dp
             if (maxWidth >= maxHeight) {
-                // Horizontal full player: controls left, artwork right, with
+                // Horizontal full player: artwork left, controls right, with
                 // the same gap on every edge and between the two columns.
                 Row(
                     modifier = Modifier
@@ -323,6 +323,21 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
                     horizontalArrangement = Arrangement.spacedBy(gap),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
+                        ArtworkBlock(
+                            vm = vm,
+                            track = meta.track,
+                            loading = vm.trackLoading,
+                            modifier = Modifier.size(side),
+                            artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -339,13 +354,24 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
                                 .verticalScroll(rememberScrollState()),
                         )
                     }
-                    BoxWithConstraints(
+                }
+            } else {
+                // Vertical full player: artwork on top with the controls right
+                // below it, centred vertically and inset by the same gap on
+                // every edge.
+                val side = minOf(maxWidth - gap * 2, maxHeight * 0.52f).coerceAtMost(440.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(gap),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
                         ArtworkBlock(
                             vm = vm,
                             track = meta.track,
@@ -353,35 +379,16 @@ private fun TabletFullPlayerScreen(vm: MusicViewModel, meta: PlayerMeta) {
                             modifier = Modifier.size(side),
                             artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
                         )
+                        Spacer(Modifier.height(gap))
+                        PlayerControls(
+                            vm = vm,
+                            meta = meta,
+                            compact = false,
+                            modifier = Modifier
+                                .widthIn(max = 500.dp)
+                                .fillMaxWidth(),
+                        )
                     }
-                }
-            } else {
-                // Vertical full player: artwork on top with the controls right
-                // below it, inset by the same gap on every edge.
-                val side = minOf(maxWidth - gap * 2, maxHeight * 0.52f).coerceAtMost(440.dp)
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(gap)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    ArtworkBlock(
-                        vm = vm,
-                        track = meta.track,
-                        loading = vm.trackLoading,
-                        modifier = Modifier.size(side),
-                        artPadding = (side * 0.15f).coerceIn(20.dp, 48.dp),
-                    )
-                    Spacer(Modifier.height(gap))
-                    PlayerControls(
-                        vm = vm,
-                        meta = meta,
-                        compact = false,
-                        modifier = Modifier
-                            .widthIn(max = 500.dp)
-                            .fillMaxWidth(),
-                    )
                 }
             }
         }
@@ -441,8 +448,9 @@ private fun OpenFullPlayerButton(
 
 /**
  * Full player embedded in the tablet split layout. Landscape home stacks the
- * artwork on top of the controls on the right; portrait home puts the artwork
- * on the left and the controls on the right along the bottom.
+ * artwork above the controls in its rounded vertical card; portrait home puts
+ * the artwork on the left and the controls on the right of its rounded
+ * horizontal card.
  */
 @Composable
 internal fun TabletPlayerPanel(
@@ -507,45 +515,43 @@ internal fun TabletPlayerPanel(
                 )
             }
         } else {
-            // Vertical home: CD/artwork left, narrower controls right.
+            // Horizontal card: CD/artwork left and controls right, centred as
+            // one balanced group so neither side has a large empty gap.
+            val padH = if (compact) 16.dp else 24.dp
+            val padV = if (compact) 8.dp else 16.dp
+            val itemGap = if (compact) 16.dp else 24.dp
+            val availableWidth = (maxWidth - padH * 2).coerceAtLeast(0.dp)
+            val availableHeight = (maxHeight - padV * 2).coerceAtLeast(0.dp)
+            val controlsMax = if (compact) 340.dp else 400.dp
+            val side = minOf(availableHeight, availableWidth * 0.42f).coerceAtMost(440.dp)
+            val controlsWidth = (availableWidth - side - itemGap).coerceIn(0.dp, controlsMax)
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(
-                        horizontal = if (compact) 16.dp else 24.dp,
-                        vertical = if (compact) 8.dp else 16.dp,
-                    ),
+                    .padding(horizontal = padH, vertical = padV),
+                horizontalArrangement = Arrangement.spacedBy(itemGap, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val side = minOf(maxWidth, maxHeight).coerceAtMost(440.dp)
-                    val artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp)
-                    Box(modifier = Modifier.size(side)) {
-                        ArtworkBlock(
-                            vm = vm,
-                            track = meta.track,
-                            loading = vm.trackLoading,
-                            modifier = Modifier.fillMaxSize(),
-                            artPadding = artPadding,
-                        )
-                        OpenFullPlayerButton(
-                            onClick = { vm.showPlayer() },
-                            compact = compact,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(artPadding + (if (compact) 6.dp else 8.dp)),
-                        )
-                    }
+                val artPadding = (side * 0.15f).coerceIn(18.dp, 48.dp)
+                Box(modifier = Modifier.size(side)) {
+                    ArtworkBlock(
+                        vm = vm,
+                        track = meta.track,
+                        loading = vm.trackLoading,
+                        modifier = Modifier.fillMaxSize(),
+                        artPadding = artPadding,
+                    )
+                    OpenFullPlayerButton(
+                        onClick = { vm.showPlayer() },
+                        compact = compact,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(artPadding + (if (compact) 6.dp else 8.dp)),
+                    )
                 }
-                Spacer(Modifier.width(if (compact) 12.dp else 20.dp))
                 Box(
                     modifier = Modifier
-                        .weight(0.9f)
+                        .width(controlsWidth)
                         .fillMaxHeight(),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -554,7 +560,6 @@ internal fun TabletPlayerPanel(
                         meta = meta,
                         compact = compact,
                         modifier = Modifier
-                            .widthIn(max = 360.dp)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState()),
                     )

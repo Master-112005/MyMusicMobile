@@ -39,18 +39,18 @@ fun TabletHome(vm: MusicViewModel) {
             .navigationBarsPadding(),
     ) {
         if (maxWidth >= maxHeight) {
-            // Landscape: 70% home / 30% rounded vertical player card.
+            // Landscape: 65% home / 35% rounded vertical player card.
             Row(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
-                        .weight(0.7f)
+                        .weight(0.65f)
                         .fillMaxHeight(),
                 ) {
                     MainHome(vm, embedded = true)
                 }
                 Box(
                     modifier = Modifier
-                        .weight(0.3f)
+                        .weight(0.35f)
                         .fillMaxHeight()
                         .padding(TabletHomeGap)
                         .clip(TabletPlayerShape)
