@@ -178,13 +178,9 @@ class HomeTunesClient(
                 "That address answered, but it is not HomeTunes or MyMusicServer. Check the address and port on your PC.",
             )
         }
-        if (status.optBoolean("paired", false)) {
-            throw HomeTunesException(
-                "already_paired",
-                "This server is already paired with a phone. Remove the phone before pairing another.",
-                409,
-            )
-        }
+        // `status.paired` only means that at least one phone is paired. The
+        // server accepts up to two phones, so always attempt POST /pair and let
+        // it answer 409 already_paired after both slots are full.
         val result = request(
             normalizedServer,
             "/pair",
@@ -200,8 +196,10 @@ class HomeTunesClient(
             throw HomeTunesException("bad_response", "HomeTunes did not return a pairing key.")
         }
         val previous = getConnection()
-        if (previous != null && previous.serverUrl != normalizedServer) {
-            // Release the old PC so it does not stay stuck on "Paired" with this phone.
+        if (previous != null) {
+            // Release the previous key: on another PC this stops it staying
+            // stuck on "Paired" with this phone, and on the same PC it replaces
+            // this phone's old pairing so the phone never takes both slots.
             try {
                 request(
                     previous.serverUrl,

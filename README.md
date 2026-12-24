@@ -15,6 +15,11 @@ The app is written natively in Kotlin with Jetpack Compose.
    send `Authorization: Bearer <key>`.
 4. Audio and covers use URLs with the key as `?key=<key>`, so ExoPlayer streams
    progressively with HTTP Range seeking. Songs are not saved to the phone.
+5. Up to **two** phones can pair with the same server at once. `GET /status`
+   only says whether at least one phone is paired; a second phone still tries
+   `POST /pair` and the server answers `409 already_paired` only when both
+   slots are full. Pairing a phone again replaces its old key instead of
+   taking a second slot.
 
 > The direct media URLs require a HomeTunes server whose `/stream` and `/cover`
 > routes accept `?key=`.

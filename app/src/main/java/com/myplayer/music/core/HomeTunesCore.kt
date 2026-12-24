@@ -291,7 +291,7 @@ object HomeTunesCore {
         return when (code) {
             "network", "timeout" -> "Could not reach HomeTunes. Make sure the server is started, the address is right, and this phone is on the same Wi-Fi or Tailscale network."
             "forbidden" -> "This phone is not on the home Wi-Fi or Tailscale network that HomeTunes accepts."
-            "already_paired" -> "HomeTunes is already paired with another phone. Press Remove Phone in the HomeTunes window, then try again with the new code."
+            "already_paired" -> "HomeTunes is already paired with 2 phones. Remove one of them in the HomeTunes window, then try again with the new code."
             "invalid_code" -> "That pairing code is incorrect. Check the 6-digit code shown in the HomeTunes window."
             "too_many_attempts" -> {
                 val retryAfter = (error as HomeTunesException).retryAfter

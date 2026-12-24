@@ -47,6 +47,18 @@ class HomeTunesCoreTest {
     }
 
     @Test
+    fun fullServerErrorExplainsTheTwoPhoneLimit() {
+        val error = com.myplayer.music.data.HomeTunesException(
+            "already_paired",
+            "This server is already paired with 2 phones. Remove a phone before pairing another.",
+            409,
+        )
+        val message = HomeTunesCore.friendlyPairingError(error)
+        assertTrue(message.contains("2 phones"))
+        assertTrue(message.contains("Remove one"))
+    }
+
+    @Test
     fun releaseManifestFromTheWorkflowIsUnderstood() {
         val release = UpdateFeed.normalise(
             JSONObject()
